@@ -377,6 +377,10 @@ _krunvm_create() {
         if glob_match "$_kc_vol" ':*'; then
           error "Mount of '%s' has no source, krunvm needs a host directory" "${_kc_vol#:}"
         fi
+        # krunvm has no named volumes: it reads a bare name as a relative path.
+        if [ -f "${_kc_vol%%:*}" ]; then
+          error "Mount source '%s' is a file, krunvm needs a host directory" "${_kc_vol%%:*}"
+        fi
         set -- "$@" --volume "$_kc_vol"
       fi
     done <<EOF

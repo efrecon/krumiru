@@ -406,6 +406,20 @@ test_krunvm_create_disk_mounts() {
   assert_contains "$TEST_TMP/out" "krunvm needs a host directory"
 }
 
+# krunvm reads a bare disk name as a path: a file of that name is refused.
+test_krunvm_create_rejects_bare_disk_files() {
+  # shellcheck disable=SC2329 # Called by _krunvm_create
+  run_krunvm() { printf '%s\n' "$*" > "$TEST_TMP/krunvm.args"; }
+  cd "$TEST_TMP"
+  : > cache
+  # shellcheck disable=SC2034 # Used in lib/microvm.sh
+  KRUMIRU_CPUS=1 KRUMIRU_MEM=512 KRUMIRU_DNS=1.1.1.1 KRUMIRU_NAME=vm
+  # shellcheck disable=SC2034 # Used in lib/microvm.sh
+  KRUMIRU_VOLS=cache:/c:kind=disk,size=1G
+  assert_fails _krunvm_create img
+  assert_contains "$TEST_TMP/out" "is a file, krunvm needs a host directory"
+}
+
 test_run_requires_name() {
   microvm_runtime podman
   assert_fails microvm_run -- img
