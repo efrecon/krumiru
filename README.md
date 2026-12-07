@@ -274,7 +274,8 @@ These are passed to `msb create --mount-owned`, `--mount-named` and `--mount-dis
 A disk image is given as a path, starting with `/`, `./` or `../`: a bare word always names a disk volume.
 A named disk volume can only be written by one runner at a time: prefer private disks with several runners.
 Runners warn at start about named disk volumes mounted without `ro`.
-Other runtimes mount private and named disks as directories, with a warning, and refuse disk images.
+Other runtimes mount named disks as directories, with a warning, and refuse disk images.
+podman mounts private disks as anonymous volumes; krunvm refuses them, as it needs a host directory.
 
   [built]: https://github.com/efrecon/krumiru/blob/main/.github/workflows/images.yml
   [issue]: https://github.com/efrecon/krumiru/issues/22
