@@ -321,6 +321,72 @@ _msb_run() {
   return "$1"
 }
 
+# Run the image passed as the first argument in a podman container, with the
+# other arguments passed to the entrypoint, as set by microvm_run.
+_podman_run() {
+  set -- \
+    --runtime "$(_podman_runtime)" \
+    --rm \
+    --tty \
+    --name "$KRUMIRU_NAME" \
+    --cpus "$KRUMIRU_CPUS" \
+    --memory "${KRUMIRU_MEM}m" \
+    --dns "$KRUMIRU_DNS" \
+    --entrypoint "$KRUMIRU_ENTRYPOINT" \
+    "$@"
+  if [ -n "$KRUMIRU_VOLS" ]; then
+    while IFS= read -r _pr_mount || [ -n "$_pr_mount" ]; do
+      if [ -n "$_pr_mount" ]; then
+        _pr_vol=$(_mount_dir_volume "$_pr_mount") || { unset _pr_mount _pr_vol _pr_dst _pr_opts; return 1; }
+        if glob_match "$_pr_vol" ':*'; then
+          # No source: an anonymous volume, which needs no relabelling. podman
+          # would read DEST:OPTIONS as SRC:DEST: pass ro through --mount
+          # instead.
+          _pr_vol=${_pr_vol#:}
+          _pr_dst=${_pr_vol%%:*}
+          _pr_opts=
+          [ "$_pr_vol" != "$_pr_dst" ] && _pr_opts=${_pr_vol#*:}
+          if glob_match ",$_pr_opts," '*,ro,*'; then
+            set -- --mount "type=volume,destination=${_pr_dst},ro=true" "$@"
+          else
+            set -- --volume "$_pr_dst" "$@"
+          fi
+        elif [ -z "$(printf %s\\n "$_pr_vol"|cut -d ':' -f 3)" ]; then
+          set -- --volume "${_pr_vol}:Z,rw" "$@"
+        else
+          set -- --volume "${_pr_vol}" "$@"
+        fi
+      fi
+    done <<EOF
+$(printf %s\\n "$KRUMIRU_VOLS")
+EOF
+    unset _pr_mount _pr_vol _pr_dst _pr_opts
+  fi
+  verbose "Starting container '${KRUMIRU_NAME}' with entrypoint $KRUMIRU_ENTRYPOINT"
+  trace "Running: podman run $*"
+  podman run "$@"
+}
+
+# Run the image passed as the first argument in a krunvm microVM, with the
+# other arguments passed to the entrypoint, as set by microvm_run. The PID of
+# krunvm is kept in KRUMIRU_PID, and in the storage, for microvm_stop.
+_krunvm_run() {
+  _krunvm_create "$1"
+  shift
+
+  verbose "Starting microVM '${KRUMIRU_NAME}' with entrypoint $KRUMIRU_ENTRYPOINT"
+  _kr_optstate=$(set +o)
+  set -m; # Disable job control
+  run_krunvm start "$KRUMIRU_NAME" "$KRUMIRU_ENTRYPOINT" -- "$@" </dev/null &
+  KRUMIRU_PID=$!
+  eval "$_kr_optstate"; # Restore options
+  unset _kr_optstate
+  printf %d\\n "$KRUMIRU_PID" > "${KRUMIRU_STORAGE}/${KRUMIRU_NAME}.pid"
+  verbose "Started microVM '$KRUMIRU_NAME' with PID $KRUMIRU_PID"
+  wait "$KRUMIRU_PID"
+  KRUMIRU_PID=
+}
+
 
 microvm_run() {
   [ -z "$KRUMIRU_RUNTIME" ] && microvm_runtime
@@ -365,62 +431,10 @@ microvm_run() {
       _msb_run "$@"
       ;;
     podman*)
-      set -- \
-        --runtime "$(_podman_runtime)" \
-        --rm \
-        --tty \
-        --name "$KRUMIRU_NAME" \
-        --cpus "$KRUMIRU_CPUS" \
-        --memory "${KRUMIRU_MEM}m" \
-        --dns "$KRUMIRU_DNS" \
-        --entrypoint "$KRUMIRU_ENTRYPOINT" \
-        "$@"
-      if [ -n "$KRUMIRU_VOLS" ]; then
-        while IFS= read -r mount || [ -n "$mount" ]; do
-          if [ -n "$mount" ]; then
-            _mr_vol=$(_mount_dir_volume "$mount") || { unset _mr_vol _mr_dst _mr_opts; return 1; }
-            if glob_match "$_mr_vol" ':*'; then
-              # No source: an anonymous volume, which needs no relabelling.
-              # podman would read DEST:OPTIONS as SRC:DEST: pass ro through
-              # --mount instead.
-              _mr_vol=${_mr_vol#:}
-              _mr_dst=${_mr_vol%%:*}
-              _mr_opts=
-              [ "$_mr_vol" != "$_mr_dst" ] && _mr_opts=${_mr_vol#*:}
-              if glob_match ",$_mr_opts," '*,ro,*'; then
-                set -- --mount "type=volume,destination=${_mr_dst},ro=true" "$@"
-              else
-                set -- --volume "$_mr_dst" "$@"
-              fi
-            elif [ -z "$(printf %s\\n "$_mr_vol"|cut -d ':' -f 3)" ]; then
-              set -- --volume "${_mr_vol}:Z,rw" "$@"
-            else
-              set -- --volume "${_mr_vol}" "$@"
-            fi
-          fi
-        done <<EOF
-$(printf %s\\n "$KRUMIRU_VOLS")
-EOF
-        unset _mr_vol _mr_dst _mr_opts
-      fi
-      verbose "Starting container '${KRUMIRU_NAME}' with entrypoint $KRUMIRU_ENTRYPOINT"
-      trace "Running: podman run $*"
-      podman run "$@"
+      _podman_run "$@"
       ;;
     krunvm)
-      _krunvm_create "$1"
-      shift
-
-      verbose "Starting microVM '${KRUMIRU_NAME}' with entrypoint $KRUMIRU_ENTRYPOINT"
-      optstate=$(set +o)
-      set -m; # Disable job control
-      run_krunvm start "$KRUMIRU_NAME" "$KRUMIRU_ENTRYPOINT" -- "$@" </dev/null &
-      KRUMIRU_PID=$!
-      eval "$optstate"; # Restore options
-      printf %d\\n "$KRUMIRU_PID" > "${KRUMIRU_STORAGE}/${KRUMIRU_NAME}.pid"
-      verbose "Started microVM '$KRUMIRU_NAME' with PID $KRUMIRU_PID"
-      wait "$KRUMIRU_PID"
-      KRUMIRU_PID=
+      _krunvm_run "$@"
       ;;
     *)
       error "Unknown microVM runtime: $KRUMIRU_RUNTIME"
