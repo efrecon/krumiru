@@ -364,10 +364,16 @@ test_run_podman_falls_back_from_disk_mounts() {
   microvm_run -n vm -e /ep -v cache:/c:kind=disk,size=1G -v :/d:kind=disk,size=1G,ro -- img
   log=$TEST_TMP/podman.log
   assert_contains "$log" "--volume cache:/c:Z,rw"
-  assert_contains "$log" "--volume /d "
+  assert_contains "$log" "--mount type=volume,destination=/d,ro=true "
   assert_not_contains "$log" "/d:"
   assert_not_contains "$log" "kind="
   assert_not_contains "$log" "size="
+}
+
+test_run_podman_private_disk_without_options() {
+  microvm_runtime podman
+  microvm_run -n vm -e /ep -v :/d:kind=disk,size=1G -- img
+  assert_contains "$TEST_TMP/podman.log" "--volume /d "
 }
 
 test_run_podman_rejects_disk_images() {

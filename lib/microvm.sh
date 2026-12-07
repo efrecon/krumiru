@@ -488,13 +488,20 @@ microvm_run() {
       if [ -n "$KRUMIRU_VOLS" ]; then
         while IFS= read -r mount || [ -n "$mount" ]; do
           if [ -n "$mount" ]; then
-            _mr_vol=$(_microvm_dir_volume "$mount") || { unset _mr_vol; return 1; }
+            _mr_vol=$(_microvm_dir_volume "$mount") || { unset _mr_vol _mr_dst _mr_opts; return 1; }
             if glob_match "$_mr_vol" ':*'; then
               # No source: an anonymous volume, which needs no relabelling.
-              # Pass its destination only, podman would read DEST:OPTIONS as
-              # SRC:DEST.
+              # podman would read DEST:OPTIONS as SRC:DEST: pass ro through
+              # --mount instead.
               _mr_vol=${_mr_vol#:}
-              set -- --volume "${_mr_vol%%:*}" "$@"
+              _mr_dst=${_mr_vol%%:*}
+              _mr_opts=
+              [ "$_mr_vol" != "$_mr_dst" ] && _mr_opts=${_mr_vol#*:}
+              if glob_match ",$_mr_opts," '*,ro,*'; then
+                set -- --mount "type=volume,destination=${_mr_dst},ro=true" "$@"
+              else
+                set -- --volume "$_mr_dst" "$@"
+              fi
             elif [ -z "$(printf %s\\n "$_mr_vol"|cut -d ':' -f 3)" ]; then
               set -- --volume "${_mr_vol}:Z,rw" "$@"
             else
@@ -504,7 +511,7 @@ microvm_run() {
         done <<EOF
 $(printf %s\\n "$KRUMIRU_VOLS")
 EOF
-        unset _mr_vol
+        unset _mr_vol _mr_dst _mr_opts
       fi
       verbose "Starting container '${KRUMIRU_NAME}' with entrypoint $KRUMIRU_ENTRYPOINT"
       trace "Running: podman run $*"
