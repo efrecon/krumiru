@@ -240,7 +240,7 @@ microvm_runtime "$RUNNER_RUNTIME"
 if [ -n "$RUNNER_MOUNT" ]; then
   while IFS= read -r mount || [ -n "$mount" ]; do
     if [ -n "$mount" ]; then
-      microvm_check_mount "$mount"
+      mount_check "$mount"
     fi
   done <<EOF
 $(printf %s\\n "$RUNNER_MOUNT")

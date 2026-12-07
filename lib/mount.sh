@@ -11,21 +11,21 @@ if set -o | grep -q 'pipefail'; then set -o pipefail; fi
 
 # Print the comma-separated mount options passed as the first argument, without
 # kind=disk and the options matching any of the other arguments, globs.
-_microvm_mount_opts() {
-  _mmo_list=$1
-  _mmo_kept=
+_mount_opts() {
+  _mo_list=$1
+  _mo_kept=
   shift
-  for _mmo_opt in $(printf %s\\n "$_mmo_list" | tr ',' ' '); do
-    if [ "$_mmo_opt" = "kind=disk" ]; then
+  for _mo_opt in $(printf %s\\n "$_mo_list" | tr ',' ' '); do
+    if [ "$_mo_opt" = "kind=disk" ]; then
       continue
-    elif glob_match "$_mmo_opt" "$@"; then
-      debug "Dropping unsupported mount option '%s'" "$_mmo_opt"
+    elif glob_match "$_mo_opt" "$@"; then
+      debug "Dropping unsupported mount option '%s'" "$_mo_opt"
     else
-      _mmo_kept="${_mmo_kept:+"${_mmo_kept},"}$_mmo_opt"
+      _mo_kept="${_mo_kept:+"${_mo_kept},"}$_mo_opt"
     fi
   done
-  printf %s\\n "$_mmo_kept"
-  unset _mmo_list _mmo_kept _mmo_opt
+  printf %s\\n "$_mo_kept"
+  unset _mo_list _mo_kept _mo_opt
 }
 
 
@@ -38,50 +38,50 @@ _microvm_mount_opts() {
 # e.g. for extended attributes: a disk image when SRC is a path (/, ./ or ../),
 # a named disk volume when SRC is a bare name, and a disk private to the sandbox
 # when SRC is empty.
-_msb_volume() {
-  _mv_src=${1%%:*}
-  _mv_rest=${1#*:}
-  _mv_dst=${_mv_rest%%:*}
-  _mv_opts=
-  [ "$_mv_rest" != "$_mv_dst" ] && _mv_opts=${_mv_rest#*:}
-  _mv_disk=0
-  glob_match ",$_mv_opts," '*,kind=disk,*' && _mv_disk=1
+_mount_msb_volume() {
+  _mmv_src=${1%%:*}
+  _mmv_rest=${1#*:}
+  _mmv_dst=${_mmv_rest%%:*}
+  _mmv_opts=
+  [ "$_mmv_rest" != "$_mmv_dst" ] && _mmv_opts=${_mmv_rest#*:}
+  _mmv_disk=0
+  glob_match ",$_mmv_opts," '*,kind=disk,*' && _mmv_disk=1
   # msb rejects the SELinux relabelling options.
-  _mv_opts=$(_microvm_mount_opts "$_mv_opts" z Z)
+  _mmv_opts=$(_mount_opts "$_mmv_opts" z Z)
   # A disk is a host file only when given as a path: a bare word names a
   # volume, even when a file or directory of that name exists here.
-  if [ -n "$_mv_src" ] && ! glob_match "$_mv_src" '/*'; then
-    if [ "$_mv_disk" = 1 ]; then
-      if glob_match "$_mv_src" './*' '../*'; then
-        _mv_src="$(pwd -P)/${_mv_src#./}"
+  if [ -n "$_mmv_src" ] && ! glob_match "$_mmv_src" '/*'; then
+    if [ "$_mmv_disk" = 1 ]; then
+      if glob_match "$_mmv_src" './*' '../*'; then
+        _mmv_src="$(pwd -P)/${_mmv_src#./}"
       fi
-    elif [ -e "$_mv_src" ]; then
-      _mv_src="$(pwd -P)/${_mv_src#./}"
+    elif [ -e "$_mmv_src" ]; then
+      _mmv_src="$(pwd -P)/${_mmv_src#./}"
     fi
   fi
   # Pick the msb flag from the mount kind, refuse sources that are not images.
-  if [ "$_mv_disk" = 0 ]; then
-    if ! glob_match "$_mv_src" '/*'; then
-      warn "Mount source '%s' is not a host path, msb will use it as a named volume" "$_mv_src"
+  if [ "$_mmv_disk" = 0 ]; then
+    if ! glob_match "$_mmv_src" '/*'; then
+      warn "Mount source '%s' is not a host path, msb will use it as a named volume" "$_mmv_src"
     fi
-    printf -- '--volume %s:%s%s\n' "$_mv_src" "$_mv_dst" "${_mv_opts:+":$_mv_opts"}"
-  elif [ -z "$_mv_src" ]; then
-    printf -- '--mount-owned %s:kind=disk%s\n' "$_mv_dst" "${_mv_opts:+",$_mv_opts"}"
-  elif ! glob_match "$_mv_src" '/*'; then
-    printf -- '--mount-named %s:%s:kind=disk%s\n' "$_mv_src" "$_mv_dst" "${_mv_opts:+",$_mv_opts"}"
-  elif ! [ -e "$_mv_src" ]; then
-    error "Disk image '%s' not found" "$_mv_src"
-  elif [ -d "$_mv_src" ]; then
-    error "Mount source '%s' is a directory, it cannot be disk-backed" "$_mv_src"
-  elif ! [ -f "$_mv_src" ]; then
-    error "Mount source '%s' is not a regular file, only disk images can be mounted" "$_mv_src"
+    printf -- '--volume %s:%s%s\n' "$_mmv_src" "$_mmv_dst" "${_mmv_opts:+":$_mmv_opts"}"
+  elif [ -z "$_mmv_src" ]; then
+    printf -- '--mount-owned %s:kind=disk%s\n' "$_mmv_dst" "${_mmv_opts:+",$_mmv_opts"}"
+  elif ! glob_match "$_mmv_src" '/*'; then
+    printf -- '--mount-named %s:%s:kind=disk%s\n' "$_mmv_src" "$_mmv_dst" "${_mmv_opts:+",$_mmv_opts"}"
+  elif ! [ -e "$_mmv_src" ]; then
+    error "Disk image '%s' not found" "$_mmv_src"
+  elif [ -d "$_mmv_src" ]; then
+    error "Mount source '%s' is a directory, it cannot be disk-backed" "$_mmv_src"
+  elif ! [ -f "$_mmv_src" ]; then
+    error "Mount source '%s' is not a regular file, only disk images can be mounted" "$_mmv_src"
   else
-    if glob_match ",$_mv_opts," '*,size=*'; then
-      error "Disk image '%s' has a size already, remove size= from its mount" "$_mv_src"
+    if glob_match ",$_mmv_opts," '*,size=*'; then
+      error "Disk image '%s' has a size already, remove size= from its mount" "$_mmv_src"
     fi
-    printf -- '--mount-disk %s:%s%s\n' "$_mv_src" "$_mv_dst" "${_mv_opts:+":$_mv_opts"}"
+    printf -- '--mount-disk %s:%s%s\n' "$_mmv_src" "$_mmv_dst" "${_mmv_opts:+":$_mmv_opts"}"
   fi
-  unset _mv_src _mv_rest _mv_dst _mv_opts _mv_disk
+  unset _mmv_src _mmv_rest _mmv_dst _mmv_opts _mmv_disk
 }
 
 
@@ -89,30 +89,30 @@ _msb_volume() {
 # when it is a named disk volume mounted read-write with msb. Disks are block
 # devices: sandboxes writing to the same one at once, e.g. the runners of a
 # pool, may corrupt its filesystem.
-microvm_check_mount() {
+mount_check() {
   [ -z "$KRUMIRU_RUNTIME" ] && microvm_runtime
   [ "$KRUMIRU_RUNTIME" = "msb" ] || return 0
-  _mcm_src=${1%%:*}
-  _mcm_opts=${1#*:}
-  if [ "$_mcm_opts" = "${_mcm_opts#*:}" ]; then
-    _mcm_opts=
+  _mck_src=${1%%:*}
+  _mck_opts=${1#*:}
+  if [ "$_mck_opts" = "${_mck_opts#*:}" ]; then
+    _mck_opts=
   else
-    _mcm_opts=${_mcm_opts#*:}
+    _mck_opts=${_mck_opts#*:}
   fi
-  if [ -n "$_mcm_src" ] \
-      && ! glob_match "$_mcm_src" '/*' './*' '../*' \
-      && glob_match ",$_mcm_opts," '*,kind=disk,*' \
-      && ! glob_match ",$_mcm_opts," '*,ro,*'; then
-    warn "Disk volume '%s' is mounted read-write: only one runner at a time may use it, add ro to share it" "$_mcm_src"
+  if [ -n "$_mck_src" ] \
+      && ! glob_match "$_mck_src" '/*' './*' '../*' \
+      && glob_match ",$_mck_opts," '*,kind=disk,*' \
+      && ! glob_match ",$_mck_opts," '*,ro,*'; then
+    warn "Disk volume '%s' is mounted read-write: only one runner at a time may use it, add ro to share it" "$_mck_src"
   fi
-  unset _mcm_src _mcm_opts
+  unset _mck_src _mck_opts
 }
 
 
 # Print the mount specification passed as an argument, SRC:DEST[:OPTIONS],
 # without the options of disk-backed mounts, for runtimes that only mount
 # directories. Fail on disk images, which have no directory equivalent.
-_microvm_dir_volume() {
+_mount_dir_volume() {
   _mdv_src=${1%%:*}
   _mdv_rest=${1#*:}
   _mdv_dst=${_mdv_rest%%:*}
@@ -121,7 +121,7 @@ _microvm_dir_volume() {
   _mdv_disk=0
   glob_match ",$_mdv_opts," '*,kind=disk,*' && _mdv_disk=1
   # Directories have no use for the options only disks understand.
-  _mdv_opts=$(_microvm_mount_opts "$_mdv_opts" 'size=*' 'format=*' 'fstype=*')
+  _mdv_opts=$(_mount_opts "$_mdv_opts" 'size=*' 'format=*' 'fstype=*')
   # Keep directories, refuse image files, mount other disks as directories.
   if [ "$_mdv_disk" = 0 ]; then
     printf %s\\n "$1"

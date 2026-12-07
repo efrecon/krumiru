@@ -217,7 +217,7 @@ _msb_create() {
   if [ -n "$KRUMIRU_VOLS" ]; then
     while IFS= read -r mount || [ -n "$mount" ]; do
       if [ -n "$mount" ]; then
-        _mc_vol=$(_msb_volume "$mount") || { unset _mc_vol; return 1; }
+        _mc_vol=$(_mount_msb_volume "$mount") || { unset _mc_vol; return 1; }
         set -- "$@" "${_mc_vol%% *}" "${_mc_vol#* }"
       fi
     done <<EOF
@@ -243,7 +243,7 @@ _krunvm_create() {
   if [ -n "$KRUMIRU_VOLS" ]; then
     while IFS= read -r mount || [ -n "$mount" ]; do
       if [ -n "$mount" ]; then
-        _kc_vol=$(_microvm_dir_volume "$mount") || { unset _kc_vol; return 1; }
+        _kc_vol=$(_mount_dir_volume "$mount") || { unset _kc_vol; return 1; }
         if glob_match "$_kc_vol" ':*'; then
           error "Mount of '%s' has no source, krunvm needs a host directory" "${_kc_vol#:}"
         fi
@@ -372,7 +372,7 @@ microvm_run() {
       if [ -n "$KRUMIRU_VOLS" ]; then
         while IFS= read -r mount || [ -n "$mount" ]; do
           if [ -n "$mount" ]; then
-            _mr_vol=$(_microvm_dir_volume "$mount") || { unset _mr_vol _mr_dst _mr_opts; return 1; }
+            _mr_vol=$(_mount_dir_volume "$mount") || { unset _mr_vol _mr_dst _mr_opts; return 1; }
             if glob_match "$_mr_vol" ':*'; then
               # No source: an anonymous volume, which needs no relabelling.
               # podman would read DEST:OPTIONS as SRC:DEST: pass ro through
