@@ -145,15 +145,12 @@ microvm_list() {
 # and Z, which are dropped. msb reads a SRC that is not a path as a named
 # volume: relative SRCs that exist on the host are made absolute. The kind=disk
 # option opts in for an ext4 disk, mounted over virtio-blk rather than virtiofs,
-# e.g. for extended attributes: a disk image when SRC is a host file, a named
-# disk volume when SRC is a name, and a disk private to the sandbox when SRC is
-# empty.
+# e.g. for extended attributes: a disk image when SRC is a path (/, ./ or ../),
+# a named disk volume when SRC is a bare name, and a disk private to the sandbox
+# when SRC is empty.
 _msb_volume() {
   _mv_src=${1%%:*}
   _mv_rest=${1#*:}
-  if [ -n "$_mv_src" ] && ! glob_match "$_mv_src" '/*' && [ -e "$_mv_src" ]; then
-    _mv_src="$(pwd -P)/${_mv_src#./}"
-  fi
   _mv_dst=${_mv_rest%%:*}
   _mv_opts=
   _mv_disk=0
@@ -168,6 +165,17 @@ _msb_volume() {
       fi
     done
   fi
+  # A disk is a host file only when given as a path: a bare word names a
+  # volume, even when a file or directory of that name exists here.
+  if [ -n "$_mv_src" ] && ! glob_match "$_mv_src" '/*'; then
+    if [ "$_mv_disk" = 1 ]; then
+      if glob_match "$_mv_src" './*' '../*'; then
+        _mv_src="$(pwd -P)/${_mv_src#./}"
+      fi
+    elif [ -e "$_mv_src" ]; then
+      _mv_src="$(pwd -P)/${_mv_src#./}"
+    fi
+  fi
   if [ "$_mv_disk" = 0 ]; then
     if ! glob_match "$_mv_src" '/*'; then
       warn "Mount source '$_mv_src' is not a host path, msb will use it as a named volume"
@@ -175,6 +183,8 @@ _msb_volume() {
     printf -- '--volume %s:%s%s\n' "$_mv_src" "$_mv_dst" "${_mv_opts:+":$_mv_opts"}"
   elif [ -z "$_mv_src" ]; then
     printf -- '--mount-owned %s:kind=disk%s\n' "$_mv_dst" "${_mv_opts:+",$_mv_opts"}"
+  elif ! glob_match "$_mv_src" '/*'; then
+    printf -- '--mount-named %s:%s:kind=disk%s\n' "$_mv_src" "$_mv_dst" "${_mv_opts:+",$_mv_opts"}"
   elif [ -d "$_mv_src" ]; then
     error "Mount source '%s' is a directory, it cannot be disk-backed" "$_mv_src"
   elif [ -f "$_mv_src" ]; then
@@ -182,10 +192,8 @@ _msb_volume() {
       error "Disk image '%s' has a size already, remove size= from its mount" "$_mv_src"
     fi
     printf -- '--mount-disk %s:%s%s\n' "$_mv_src" "$_mv_dst" "${_mv_opts:+":$_mv_opts"}"
-  elif glob_match "$_mv_src" '/*'; then
-    error "Disk image '%s' not found" "$_mv_src"
   else
-    printf -- '--mount-named %s:%s:kind=disk%s\n' "$_mv_src" "$_mv_dst" "${_mv_opts:+",$_mv_opts"}"
+    error "Disk image '%s' not found" "$_mv_src"
   fi
   unset _mv_src _mv_rest _mv_dst _mv_opts _mv_disk _mv_opt
 }

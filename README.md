@@ -271,6 +271,7 @@ runner.sh -M /srv/seed.qcow2:/seed:kind=disk,format=qcow2,ro
 ```
 
 These are passed to `msb create --mount-owned`, `--mount-named` and `--mount-disk`.
+A disk image is given as a path, starting with `/`, `./` or `../`: a bare word always names a disk volume.
 A named disk volume can only be written by one runner at a time: prefer private disks with several runners.
 Other runtimes mount private and named disks as directories, with a warning, and refuse disk images.
 

@@ -132,6 +132,19 @@ test_msb_volume_disk_kinds() {
   assert_eq "--mount-owned /d:kind=disk,size=1G" "$(_msb_volume :/d:Z,kind=disk,size=1G)"
 }
 
+# A bare name is a named disk volume, even when a file or directory of that
+# name exists in the current directory. ./ makes it a host path.
+test_msb_volume_disk_names_shadow_local_files() {
+  cd "$TEST_TMP"
+  mkdir cache
+  : > seed.raw
+  assert_eq "--mount-named cache:/d:kind=disk,size=1G" "$(_msb_volume cache:/d:kind=disk,size=1G)"
+  assert_eq "--mount-named seed.raw:/d:kind=disk,size=1G" "$(_msb_volume seed.raw:/d:kind=disk,size=1G)"
+  assert_eq "--mount-disk $TEST_TMP/seed.raw:/d" "$(_msb_volume ./seed.raw:/d:kind=disk)"
+  assert_fails _msb_volume ./cache:/d:kind=disk,size=1G
+  assert_contains "$TEST_TMP/out" "is a directory"
+}
+
 test_msb_volume_rejects_bad_disks() {
   : > "$TEST_TMP/seed.raw"
   assert_fails _msb_volume "$TEST_TMP:/d:kind=disk,size=1G"
