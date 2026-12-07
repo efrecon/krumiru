@@ -139,6 +139,26 @@ microvm_list() {
 }
 
 
+# Print the comma-separated mount options passed as the first argument, without
+# kind=disk and the options matching any of the other arguments, globs.
+_microvm_mount_opts() {
+  _mmo_list=$1
+  _mmo_kept=
+  shift
+  for _mmo_opt in $(printf %s\\n "$_mmo_list" | tr ',' ' '); do
+    if [ "$_mmo_opt" = "kind=disk" ]; then
+      continue
+    elif glob_match "$_mmo_opt" "$@"; then
+      debug "Dropping unsupported mount option '%s'" "$_mmo_opt"
+    else
+      _mmo_kept="${_mmo_kept:+"${_mmo_kept},"}$_mmo_opt"
+    fi
+  done
+  printf %s\\n "$_mmo_kept"
+  unset _mmo_list _mmo_kept _mmo_opt
+}
+
+
 # Translate a podman-style mount specification, SRC:DEST[:OPTIONS], into the
 # msb flag and the specification for it, printed on one line, separated by a
 # space. msb accepts ro and rw, but rejects the SELinux relabelling options z
@@ -153,18 +173,11 @@ _msb_volume() {
   _mv_rest=${1#*:}
   _mv_dst=${_mv_rest%%:*}
   _mv_opts=
+  [ "$_mv_rest" != "$_mv_dst" ] && _mv_opts=${_mv_rest#*:}
   _mv_disk=0
-  if [ "$_mv_rest" != "$_mv_dst" ]; then
-    for _mv_opt in $(printf %s\\n "${_mv_rest#*:}" | tr ',' ' '); do
-      if glob_match "$_mv_opt" 'z' 'Z'; then
-        debug "Dropping unsupported mount option '%s' for msb" "$_mv_opt"
-      elif [ "$_mv_opt" = "kind=disk" ]; then
-        _mv_disk=1
-      else
-        _mv_opts="${_mv_opts:+"${_mv_opts},"}$_mv_opt"
-      fi
-    done
-  fi
+  glob_match ",$_mv_opts," '*,kind=disk,*' && _mv_disk=1
+  # msb rejects the SELinux relabelling options.
+  _mv_opts=$(_microvm_mount_opts "$_mv_opts" z Z)
   # A disk is a host file only when given as a path: a bare word names a
   # volume, even when a file or directory of that name exists here.
   if [ -n "$_mv_src" ] && ! glob_match "$_mv_src" '/*'; then
@@ -176,6 +189,7 @@ _msb_volume() {
       _mv_src="$(pwd -P)/${_mv_src#./}"
     fi
   fi
+  # Pick the msb flag from the mount kind, refuse sources that are not images.
   if [ "$_mv_disk" = 0 ]; then
     if ! glob_match "$_mv_src" '/*'; then
       warn "Mount source '%s' is not a host path, msb will use it as a named volume" "$_mv_src"
@@ -197,7 +211,7 @@ _msb_volume() {
     fi
     printf -- '--mount-disk %s:%s%s\n' "$_mv_src" "$_mv_dst" "${_mv_opts:+":$_mv_opts"}"
   fi
-  unset _mv_src _mv_rest _mv_dst _mv_opts _mv_disk _mv_opt
+  unset _mv_src _mv_rest _mv_dst _mv_opts _mv_disk
 }
 
 
@@ -233,16 +247,12 @@ _microvm_dir_volume() {
   _mdv_rest=${1#*:}
   _mdv_dst=${_mdv_rest%%:*}
   _mdv_opts=
+  [ "$_mdv_rest" != "$_mdv_dst" ] && _mdv_opts=${_mdv_rest#*:}
   _mdv_disk=0
-  if [ "$_mdv_rest" != "$_mdv_dst" ]; then
-    for _mdv_opt in $(printf %s\\n "${_mdv_rest#*:}" | tr ',' ' '); do
-      if [ "$_mdv_opt" = "kind=disk" ]; then
-        _mdv_disk=1
-      elif ! glob_match "$_mdv_opt" 'size=*' 'format=*' 'fstype=*'; then
-        _mdv_opts="${_mdv_opts:+"${_mdv_opts},"}$_mdv_opt"
-      fi
-    done
-  fi
+  glob_match ",$_mdv_opts," '*,kind=disk,*' && _mdv_disk=1
+  # Directories have no use for the options only disks understand.
+  _mdv_opts=$(_microvm_mount_opts "$_mdv_opts" 'size=*' 'format=*' 'fstype=*')
+  # Keep directories, refuse image files, mount other disks as directories.
   if [ "$_mdv_disk" = 0 ]; then
     printf %s\\n "$1"
   elif glob_match "$_mdv_src" '/*' './*' '../*' && [ -f "$_mdv_src" ]; then
@@ -251,7 +261,7 @@ _microvm_dir_volume() {
     warn "Disk-backed mounts need the msb runtime, mounting '%s' as a directory" "$_mdv_dst"
     printf %s:%s%s\\n "$_mdv_src" "$_mdv_dst" "${_mdv_opts:+":$_mdv_opts"}"
   fi
-  unset _mdv_src _mdv_rest _mdv_dst _mdv_opts _mdv_disk _mdv_opt
+  unset _mdv_src _mdv_rest _mdv_dst _mdv_opts _mdv_disk
 }
 
 
