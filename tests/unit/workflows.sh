@@ -178,6 +178,7 @@ krumiru-v1.2.0/lib/env.sh
 krumiru-v1.2.0/lib/image.sh
 krumiru-v1.2.0/lib/microvm.sh
 krumiru-v1.2.0/lib/mount.sh
+krumiru-v1.2.0/lib/timer.sh
 krumiru-v1.2.0/orchestrator.sh
 krumiru-v1.2.0/runner.sh" \
     "$(tar -tzf "$TEST_TMP/dist/krumiru-v1.2.0.tar.gz" | grep -v '/$' | LC_ALL=C sort)"

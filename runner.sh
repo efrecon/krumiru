@@ -32,7 +32,7 @@ abspath() {
 RUNNER_ROOTDIR=$( cd -P -- "$(dirname -- "$(command -v -- "$(abspath "$0")")")" && pwd -P )
 
 # shellcheck disable=SC1090 # modules are checked on their own
-for module in common env microvm image mount; do
+for module in common env microvm image mount timer; do
   . "$RUNNER_ROOTDIR/lib/$module.sh"
 done
 
@@ -336,26 +336,8 @@ EOF
   wait "$_vm_pid" || _status=$?
   _vm_pid=
   # A microVM stopped by the lifetime timer ends with an error, e.g. 143 for
-  # podman: this is expected, and must not end the loop. The marker only tells
-  # that the timer started to stop it: the timer, whose last command is
-  # vm_terminate, confirms it stopped it by succeeding. Wait for it, it might
-  # still be stopping the microVM. Its failure is a failure of the runner.
-  if [ -n "${RUNNER_TIMERDIR:-}" ] && [ -f "${RUNNER_TIMERDIR}/${_id}" ]; then
-    rm -f "${RUNNER_TIMERDIR}/${_id}"
-    _timer_status=0
-    if [ -n "${RUNNER_TIMER:-}" ]; then
-      wait "$RUNNER_TIMER" || _timer_status=$?
-      RUNNER_TIMER=
-    fi
-    if [ "$_timer_status" != 0 ]; then
-      warn "Could not stop runner $_id at the end of its lifetime, status: $_timer_status"
-      if [ "$_status" = 0 ]; then _status=$_timer_status; fi
-    elif [ "$_status" != 0 ]; then
-      debug "Runner $_id stopped at the end of its lifetime, status: $_status"
-      _status=0
-    fi
-  fi
-  return "$_status"
+  # podman: this is expected, and must not end the loop.
+  timer_settle "$_id" "$_status"
 }
 
 
@@ -399,36 +381,26 @@ vm_terminate() {
 }
 
 
-# Terminate the runner which identifier is passed as an argument after
-# RUNNER_TERMINATE seconds. Run in the background, see RUNNER_TIMER. With an
+# Terminate the runner which identifier is passed as an argument, at the end of
+# its lifetime. Run by the timer, in the background, see timer_start. With an
 # isolation environment, ask the entrypoint to stop the runner once idle, so
 # that a job is not cancelled, through the .xpr file. Otherwise, stop the
-# microVM, job or not: mark the runner first, see vm_run.
-terminate_after() {
-  sleep "$RUNNER_TERMINATE"
+# microVM, job or not: mark the runner first, see timer_settle. The mark would
+# turn a later failure of a runner stopping by itself into a success.
+vm_expire() {
   if [ -n "$RUNNER_ENVIRONMENT" ]; then
     verbose "Runner $1 has run for $RUNNER_TERMINATE seconds, terminating it once idle"
     request "${RUNNER_ENVIRONMENT}/${1}.xpr"
   else
     verbose "Runner $1 has run for $RUNNER_TERMINATE seconds, terminating it"
-    : > "${RUNNER_TIMERDIR}/$1"
+    timer_mark "$1"
     vm_terminate "$1"
-  fi
-}
-
-# Cancel the termination timer, if any. kill_background only signals it while
-# it is a child of this script: it might have ended long ago, e.g. after
-# requesting the end of a busy runner, and its PID been reused.
-cancel_timer() {
-  if [ -n "${RUNNER_TIMER:-}" ]; then
-    kill_background "$RUNNER_TIMER"
-    RUNNER_TIMER=
   fi
 }
 
 cleanup() {
   trap '' EXIT
-  cancel_timer
+  timer_cancel
 
   if [ -n "${RUNNER_ID:-}" ]; then
     vm_terminate "$RUNNER_ID"
@@ -444,9 +416,7 @@ cleanup() {
     vm_delete "$RUNNER_ID"
   fi
 
-  if [ -n "${RUNNER_TIMERDIR:-}" ]; then
-    rm -rf "$RUNNER_TIMERDIR"
-  fi
+  timer_cleanup
   microvm_cleanup
 }
 
@@ -456,11 +426,10 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-# Where the termination timers mark the runners they stop, see vm_run. Not in
-# the isolation environment: it is shared with the microVMs. Created once the
-# EXIT trap removes it.
+# Where the lifetime timers mark the runners they stop, see timer_settle.
+# Created once the EXIT trap removes it.
 if [ -n "$RUNNER_TERMINATE" ]; then
-  RUNNER_TIMERDIR=$(mktemp -d)
+  timer_init
 fi
 
 
@@ -507,12 +476,11 @@ while true; do
   # of the runner is known, and cancel it when the runner ends before.
   if [ -n "$RUNNER_TERMINATE" ]; then
     verbose "Terminating runner in $RUNNER_TERMINATE seconds"
-    terminate_after "$RUNNER_ID" &
-    RUNNER_TIMER=$!
+    timer_start "$RUNNER_TERMINATE" "$RUNNER_ID" vm_expire "$RUNNER_ID"
   fi
 
   vm_run "${RUNNER_ID}"
-  cancel_timer
+  timer_cancel
   vm_delete "${RUNNER_ID}"
   # Remember the ID for the break file check below.
   last_id=$RUNNER_ID
