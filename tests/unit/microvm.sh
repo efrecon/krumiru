@@ -9,7 +9,7 @@ set -eu
 if set -o | grep -q 'pipefail'; then set -o pipefail; fi
 
 # shellcheck disable=SC1090 # modules are checked on their own
-for module in common microvm; do
+for module in common microvm image; do
   . "$REPO_ROOTDIR/lib/$module.sh"
 done
 

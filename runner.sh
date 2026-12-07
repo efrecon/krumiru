@@ -32,7 +32,7 @@ abspath() {
 RUNNER_ROOTDIR=$( cd -P -- "$(dirname -- "$(command -v -- "$(abspath "$0")")")" && pwd -P )
 
 # shellcheck disable=SC1090 # modules are checked on their own
-for module in common env microvm; do
+for module in common env microvm image; do
   . "$RUNNER_ROOTDIR/lib/$module.sh"
 done
 
