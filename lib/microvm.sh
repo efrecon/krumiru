@@ -19,6 +19,11 @@ if set -o | grep -q 'pipefail'; then set -o pipefail; fi
 # reach the host itself.
 : "${KRUMIRU_MSB_NET:="public"}"
 
+# Network rules passed to `msb create --net-rule`, comma-separated, e.g.
+# allow@192.168.1.10:tcp:5000. They are evaluated before the rules of the
+# profile, so they can widen or narrow it. Empty for none.
+: "${KRUMIRU_MSB_NET_RULE:=""}"
+
 # Seconds to wait for the entrypoint to end after TERM, then for the sandbox to
 # stop gracefully before killing it, when using the msb runtime. Same as the
 # podman default.
@@ -233,6 +238,9 @@ _msb_create() {
     --name "$KRUMIRU_NAME" \
     --dns-nameserver "$KRUMIRU_DNS" \
     --net "$KRUMIRU_MSB_NET"
+  if [ -n "$KRUMIRU_MSB_NET_RULE" ]; then
+    set -- "$@" --net-rule "$KRUMIRU_MSB_NET_RULE"
+  fi
   if [ "$KRUMIRU_CPUS" != "0" ]; then
     set -- "$@" --cpus "$KRUMIRU_CPUS"
   fi

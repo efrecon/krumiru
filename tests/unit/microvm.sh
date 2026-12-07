@@ -139,6 +139,17 @@ test_run_msb_omits_zero_resources() {
   assert_contains "$log" "create --name vm --dns-nameserver 1.1.1.1 --net all img"
   assert_not_contains "$log" "--cpus"
   assert_not_contains "$log" "--memory"
+  assert_not_contains "$log" "--net-rule"
+}
+
+test_run_msb_passes_net_rule() {
+  use_fake_msb
+  microvm_runtime msb
+  # shellcheck disable=SC2034 # Used in lib/microvm.sh
+  KRUMIRU_MSB_NET_RULE='allow@192.168.1.10:tcp:5000,deny@any:tcp:22'
+  microvm_run -n vm -e /ep -- img
+  assert_contains "$TEST_TMP/msb.log" \
+    "--net public --net-rule allow@192.168.1.10:tcp:5000,deny@any:tcp:22 img"
 }
 
 test_msb_list_delete_pull() {
