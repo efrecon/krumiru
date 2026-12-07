@@ -114,11 +114,32 @@ test_run_msb_job_state_lagging_behind() {
 }
 
 test_msb_volume_drops_selinux_options() {
-  assert_eq "/a:/b" "$(_msb_volume /a:/b)"
-  assert_eq "/a:/b:ro" "$(_msb_volume /a:/b:ro)"
-  assert_eq "/a:/b:rw" "$(_msb_volume /a:/b:Z,rw)"
-  assert_eq "/a:/b:ro" "$(_msb_volume /a:/b:z,ro)"
-  assert_eq "/a:/b" "$(_msb_volume /a:/b:Z)"
+  assert_eq "--volume /a:/b" "$(_msb_volume /a:/b)"
+  assert_eq "--volume /a:/b:ro" "$(_msb_volume /a:/b:ro)"
+  assert_eq "--volume /a:/b:rw" "$(_msb_volume /a:/b:Z,rw)"
+  assert_eq "--volume /a:/b:ro" "$(_msb_volume /a:/b:z,ro)"
+  assert_eq "--volume /a:/b" "$(_msb_volume /a:/b:Z)"
+}
+
+test_msb_volume_disk_kinds() {
+  : > "$TEST_TMP/seed.raw"
+  assert_eq "--mount-named cache:/d:kind=disk,size=1G" \
+    "$(_msb_volume cache:/d:kind=disk,size=1G)"
+  assert_eq "--mount-disk $TEST_TMP/seed.raw:/seed:fstype=ext4,ro" \
+    "$(_msb_volume "$TEST_TMP/seed.raw:/seed:kind=disk,fstype=ext4,ro")"
+  assert_eq "--mount-owned /var/lib/docker:kind=disk,size=10G" \
+    "$(_msb_volume :/var/lib/docker:kind=disk,size=10G)"
+  assert_eq "--mount-owned /d:kind=disk,size=1G" "$(_msb_volume :/d:Z,kind=disk,size=1G)"
+}
+
+test_msb_volume_rejects_bad_disks() {
+  : > "$TEST_TMP/seed.raw"
+  assert_fails _msb_volume "$TEST_TMP:/d:kind=disk,size=1G"
+  assert_contains "$TEST_TMP/out" "is a directory, it cannot be disk-backed"
+  assert_fails _msb_volume "$TEST_TMP/seed.raw:/d:kind=disk,size=1G"
+  assert_contains "$TEST_TMP/out" "has a size already"
+  assert_fails _msb_volume "$TEST_TMP/missing.raw:/d:kind=disk"
+  assert_contains "$TEST_TMP/out" "not found"
 }
 
 test_run_msb_translates_volumes() {
@@ -127,6 +148,21 @@ test_run_msb_translates_volumes() {
   microvm_run -n vm -e /ep -v /cache:/cache:Z,rw -- img
   assert_contains "$TEST_TMP/msb.log" "--volume /cache:/cache:rw "
   assert_not_contains "$TEST_TMP/msb.log" "Z"
+}
+
+test_run_msb_disk_mounts() {
+  use_fake_msb
+  microvm_runtime msb
+  microvm_run -n vm -e /ep -v /cache:/cache -v :/var/lib/docker:kind=disk,size=10G -- img
+  assert_contains "$TEST_TMP/msb.log" \
+    "--volume /cache:/cache --mount-owned /var/lib/docker:kind=disk,size=10G img"
+}
+
+test_run_msb_fails_on_bad_disk_mount() {
+  use_fake_msb
+  microvm_runtime msb
+  assert_fails microvm_run -n vm -e /ep -v "$TEST_TMP:/d:kind=disk" -- img
+  assert_not_contains "$TEST_TMP/msb.log" "create "
 }
 
 test_run_msb_omits_zero_resources() {
@@ -294,6 +330,36 @@ test_run_builds_podman_command() {
   assert_eq 1 "$(count_lines "$TEST_TMP/podman.runs")"
 }
 
+test_run_podman_falls_back_from_disk_mounts() {
+  microvm_runtime podman
+  microvm_run -n vm -e /ep -v cache:/c:kind=disk,size=1G -v :/d:kind=disk,size=1G,ro -- img
+  log=$TEST_TMP/podman.log
+  assert_contains "$log" "--volume cache:/c:Z,rw"
+  assert_contains "$log" "--volume /d:ro "
+  assert_not_contains "$log" "kind="
+  assert_not_contains "$log" "size="
+}
+
+test_run_podman_rejects_disk_images() {
+  microvm_runtime podman
+  : > "$TEST_TMP/seed.raw"
+  assert_fails microvm_run -n vm -e /ep -v "$TEST_TMP/seed.raw:/seed:kind=disk" -- img
+  assert_contains "$TEST_TMP/out" "can only be mounted with the msb runtime"
+}
+
+test_krunvm_create_disk_mounts() {
+  # No krunvm in the fixtures: record its arguments instead.
+  run_krunvm() { printf '%s\n' "$*" > "$TEST_TMP/krunvm.args"; }
+  KRUMIRU_CPUS=1 KRUMIRU_MEM=512 KRUMIRU_DNS=1.1.1.1 KRUMIRU_NAME=vm
+  KRUMIRU_VOLS=/a:/b:kind=disk,size=1G
+  _krunvm_create img
+  assert_contains "$TEST_TMP/krunvm.args" "--volume /a:/b"
+  assert_not_contains "$TEST_TMP/krunvm.args" "kind="
+  KRUMIRU_VOLS=:/d:kind=disk,size=1G
+  assert_fails _krunvm_create img
+  assert_contains "$TEST_TMP/out" "krunvm needs a host directory"
+}
+
 test_run_requires_name() {
   microvm_runtime podman
   assert_fails microvm_run -- img
@@ -330,9 +396,9 @@ test_msb_pull_fails_on_first_error() {
 
 test_msb_volume_resolves_relative_paths() {
   mkdir -p "$TEST_TMP/cache"
-  assert_eq "$TEST_TMP/cache:/opt/cache" "$(_msb_volume cache:/opt/cache)"
-  assert_eq "$TEST_TMP/cache:/opt/cache:ro" "$(_msb_volume ./cache:/opt/cache:Z,ro)"
-  assert_eq "missing:/opt/x" "$(_msb_volume missing:/opt/x 2> "$TEST_TMP/err")"
+  assert_eq "--volume $TEST_TMP/cache:/opt/cache" "$(_msb_volume cache:/opt/cache)"
+  assert_eq "--volume $TEST_TMP/cache:/opt/cache:ro" "$(_msb_volume ./cache:/opt/cache:Z,ro)"
+  assert_eq "--volume missing:/opt/x" "$(_msb_volume missing:/opt/x 2> "$TEST_TMP/err")"
   assert_contains "$TEST_TMP/err" "named volume"
 }
 

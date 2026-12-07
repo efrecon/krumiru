@@ -258,6 +258,22 @@ KRUMIRU_MSB_NET_RULE='allow@192.168.1.10:tcp:5000,deny@any:tcp:22'
 Prefer IP or CIDR targets for hosts reached over TLS:
 by default, `msb` rejects HTTPS that only a hostname rule allows.
 
+With `msb`, `-M` mounts go through virtiofs, which lacks extended attributes, e.g. for Docker in jobs.
+Add the `kind=disk` option to a mount to opt in for an ext4 disk instead:
+
+```sh
+# A disk private to each runner, removed with it, e.g. for Docker
+runner.sh -M :/var/lib/docker:kind=disk,size=10G
+# A named disk volume, created on first use and kept
+runner.sh -M cache:/cache:kind=disk,size=20G
+# An existing disk image on the host
+runner.sh -M /srv/seed.qcow2:/seed:kind=disk,format=qcow2,ro
+```
+
+These are passed to `msb create --mount-owned`, `--mount-named` and `--mount-disk`.
+A named disk volume can only be written by one runner at a time: prefer private disks with several runners.
+Other runtimes mount private and named disks as directories, with a warning, and refuse disk images.
+
   [built]: https://github.com/efrecon/krumiru/blob/main/.github/workflows/images.yml
   [issue]: https://github.com/efrecon/krumiru/issues/22
   [requirements]: https://github.com/containers/krunvm#installation
@@ -482,7 +498,7 @@ To migrate to `msb`, check the following:
   Jobs that reach internal hosts, e.g. private registries, need a wider profile in `KRUMIRU_MSB_NET`,
   or rules in `KRUMIRU_MSB_NET_RULE`,
   see [Requirements][reqs].
-- **Mounts**: `-M` mounts are passed to `msb create --volume`.
+- **Mounts**: `-M` mounts are passed to `msb create --volume`, unless they opt in for a disk with `kind=disk`.
   The SELinux relabelling options `z` and `Z` are not supported by `msb` and are dropped; `ro` and `rw` are kept.
   Relative host directories that exist are made absolute.
   Any other source that is not an absolute path, e.g. `cache` when there is no `./cache`, is a named `msb` volume,

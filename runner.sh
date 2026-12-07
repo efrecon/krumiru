@@ -163,7 +163,7 @@ while getopts ":c:d:D:g:G:i:l:L:m:M:p:k:r:R:s:S:T:u:UVvh" opt; do
       RUNNER_LABELS="$OPTARG";;
     m) # Memory to allocate to the VM
       RUNNER_MEMORY="$OPTARG";;
-    M) # Mount local host directories into the VM <host dir>:<vm root dir>
+    M) # Mount into the VM <host dir>:<vm dir>[:<options>], add kind=disk for an ext4 disk (msb)
       if [ -z "$RUNNER_MOUNT" ]; then
         RUNNER_MOUNT="$OPTARG"
       else
