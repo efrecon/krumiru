@@ -52,7 +52,7 @@ timer_start() {
 # the timer, see timer_settle. Called by the command of the timer, before it
 # stops the runner.
 timer_mark() {
-  : > "${KRUMIRU_TIMER_DIR}/$1"
+  true > "${KRUMIRU_TIMER_DIR}/$1"
 }
 
 # Cancel the timer, if any. kill_background only signals it while it is a child
@@ -67,23 +67,24 @@ timer_cancel() {
 
 # Return the final status of the runner which identifier is passed as the first
 # argument, and which microVM ended with the status passed as the second. A
-# microVM stopped by the timer ends with an error, e.g. 143 for podman: this is
-# expected. The mark only tells that the timer started to stop it: the timer,
-# whose last command stops it, confirms it stopped it by succeeding. Wait for
-# it, it might still be stopping the microVM. Its failure is a failure of the
-# runner.
+# microVM stopped by the timer ends with an error, e.g. 143 for podman.
 timer_settle() {
   _timer_status=$2
+  # Only a marked runner was stopped by the timer, the mark is used once.
   if [ -n "$KRUMIRU_TIMER_DIR" ] && [ -f "${KRUMIRU_TIMER_DIR}/$1" ]; then
     rm -f "${KRUMIRU_TIMER_DIR}/$1"
     _timer_wait=0
+    # The timer might still be stopping the microVM: its status says if it did.
     if [ -n "$KRUMIRU_TIMER_PID" ]; then
       wait "$KRUMIRU_TIMER_PID" || _timer_wait=$?
       KRUMIRU_TIMER_PID=
     fi
+    # The timer failed to stop the runner: a failure of the runner.
     if [ "$_timer_wait" != 0 ]; then
       warn "Could not stop runner $1 at the end of its lifetime, status: $_timer_wait"
+      # The error of the microVM takes precedence over the one of the timer.
       if [ "$_timer_status" = 0 ]; then _timer_status=$_timer_wait; fi
+    # The timer stopped the runner: the error of its microVM is expected.
     elif [ "$_timer_status" != 0 ]; then
       debug "Runner $1 stopped at the end of its lifetime, status: $_timer_status"
       _timer_status=0
