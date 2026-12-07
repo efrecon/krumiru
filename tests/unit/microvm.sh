@@ -392,12 +392,15 @@ test_dir_volume_keeps_bare_disk_names() {
 
 test_krunvm_create_disk_mounts() {
   # No krunvm in the fixtures: record its arguments instead.
+  # shellcheck disable=SC2329 # Called by _krunvm_create
   run_krunvm() { printf '%s\n' "$*" > "$TEST_TMP/krunvm.args"; }
+  # shellcheck disable=SC2034 # Used in lib/microvm.sh
   KRUMIRU_CPUS=1 KRUMIRU_MEM=512 KRUMIRU_DNS=1.1.1.1 KRUMIRU_NAME=vm
   KRUMIRU_VOLS=/a:/b:kind=disk,size=1G
   _krunvm_create img
   assert_contains "$TEST_TMP/krunvm.args" "--volume /a:/b"
   assert_not_contains "$TEST_TMP/krunvm.args" "kind="
+  # shellcheck disable=SC2034 # Used in lib/microvm.sh
   KRUMIRU_VOLS=:/d:kind=disk,size=1G
   assert_fails _krunvm_create img
   assert_contains "$TEST_TMP/out" "krunvm needs a host directory"
