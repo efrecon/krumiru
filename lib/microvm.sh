@@ -199,6 +199,30 @@ _msb_volume() {
 }
 
 
+# Warn about the mount specification passed as an argument, SRC:DEST[:OPTIONS],
+# when it is a named disk volume mounted read-write with msb. Disks are block
+# devices: sandboxes writing to the same one at once, e.g. the runners of a
+# pool, may corrupt its filesystem.
+microvm_check_mount() {
+  [ -z "$KRUMIRU_RUNTIME" ] && microvm_runtime
+  [ "$KRUMIRU_RUNTIME" = "msb" ] || return 0
+  _mcm_src=${1%%:*}
+  _mcm_opts=${1#*:}
+  if [ "$_mcm_opts" = "${_mcm_opts#*:}" ]; then
+    _mcm_opts=
+  else
+    _mcm_opts=${_mcm_opts#*:}
+  fi
+  if [ -n "$_mcm_src" ] \
+      && ! glob_match "$_mcm_src" '/*' './*' '../*' \
+      && glob_match ",$_mcm_opts," '*,kind=disk,*' \
+      && ! glob_match ",$_mcm_opts," '*,ro,*'; then
+    warn "Disk volume '%s' is mounted read-write: only one runner at a time may use it, add ro to share it" "$_mcm_src"
+  fi
+  unset _mcm_src _mcm_opts
+}
+
+
 # Print the mount specification passed as an argument, SRC:DEST[:OPTIONS],
 # without the options of disk-backed mounts, for runtimes that only mount
 # directories. Fail on disk images, which have no directory equivalent.

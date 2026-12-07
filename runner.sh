@@ -236,6 +236,17 @@ fi
 # Pass the runtime to the microvm script
 microvm_runtime "$RUNNER_RUNTIME"
 
+# Check mounts once, not before every runner: they do not change.
+if [ -n "$RUNNER_MOUNT" ]; then
+  while IFS= read -r mount || [ -n "$mount" ]; do
+    if [ -n "$mount" ]; then
+      microvm_check_mount "$mount"
+    fi
+  done <<EOF
+$(printf %s\\n "$RUNNER_MOUNT")
+EOF
+fi
+
 
 # Call the microvm_run function with the necessary arguments to start a runner
 vm_run() {

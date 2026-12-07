@@ -163,6 +163,20 @@ test_run_msb_translates_volumes() {
   assert_not_contains "$TEST_TMP/msb.log" "Z"
 }
 
+test_check_mount_warns_on_shared_disks() {
+  use_fake_msb
+  microvm_runtime msb
+  microvm_check_mount cache:/c:kind=disk,size=1G 2> "$TEST_TMP/err"
+  assert_contains "$TEST_TMP/err" "Disk volume 'cache' is mounted read-write"
+  for mount in cache:/c:kind=disk,ro :/d:kind=disk,size=1G ./seed.raw:/s:kind=disk cache:/c /a:/b; do
+    microvm_check_mount "$mount" 2> "$TEST_TMP/err"
+    assert_eq "" "$(cat "$TEST_TMP/err")" "no warning for $mount"
+  done
+  microvm_runtime podman
+  microvm_check_mount cache:/c:kind=disk,size=1G 2> "$TEST_TMP/err"
+  assert_eq "" "$(cat "$TEST_TMP/err")" "no warning without msb"
+}
+
 test_run_msb_disk_mounts() {
   use_fake_msb
   microvm_runtime msb
