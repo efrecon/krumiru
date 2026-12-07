@@ -19,6 +19,11 @@ if set -o | grep -q 'pipefail'; then set -o pipefail; fi
 # reach the host itself.
 : "${KRUMIRU_MSB_NET:="public"}"
 
+# Network rules passed to `msb create --net-rule`, comma-separated, e.g.
+# allow@192.168.1.10:tcp:5000. They are evaluated before the rules of the
+# profile, so they can widen or narrow it. Empty for none.
+: "${KRUMIRU_MSB_NET_RULE:=""}"
+
 # Seconds to wait for the entrypoint to end after TERM, then for the sandbox to
 # stop gracefully before killing it, when using the msb runtime. Same as the
 # podman default.
@@ -134,32 +139,129 @@ microvm_list() {
 }
 
 
-# Translate a podman-style mount specification, SRC:DEST[:OPTIONS], into one
-# acceptable by msb. msb accepts ro and rw, but rejects the SELinux relabelling
-# options z and Z, which are dropped. msb reads a SRC that is not a path as a
-# named volume: relative SRCs that exist on the host are made absolute.
-_msb_volume() {
-  _src=${1%%:*}
-  _rest=${1#*:}
-  if ! glob_match "$_src" '/*'; then
-    if [ -e "$_src" ]; then
-      _src="$(pwd -P)/${_src#./}"
+# Print the comma-separated mount options passed as the first argument, without
+# kind=disk and the options matching any of the other arguments, globs.
+_microvm_mount_opts() {
+  _mmo_list=$1
+  _mmo_kept=
+  shift
+  for _mmo_opt in $(printf %s\\n "$_mmo_list" | tr ',' ' '); do
+    if [ "$_mmo_opt" = "kind=disk" ]; then
+      continue
+    elif glob_match "$_mmo_opt" "$@"; then
+      debug "Dropping unsupported mount option '%s'" "$_mmo_opt"
     else
-      warn "Mount source '$_src' is not a host path, msb will use it as a named volume"
+      _mmo_kept="${_mmo_kept:+"${_mmo_kept},"}$_mmo_opt"
+    fi
+  done
+  printf %s\\n "$_mmo_kept"
+  unset _mmo_list _mmo_kept _mmo_opt
+}
+
+
+# Translate a podman-style mount specification, SRC:DEST[:OPTIONS], into the
+# msb flag and the specification for it, printed on one line, separated by a
+# space. msb accepts ro and rw, but rejects the SELinux relabelling options z
+# and Z, which are dropped. msb reads a SRC that is not a path as a named
+# volume: relative SRCs that exist on the host are made absolute. The kind=disk
+# option opts in for an ext4 disk, mounted over virtio-blk rather than virtiofs,
+# e.g. for extended attributes: a disk image when SRC is a path (/, ./ or ../),
+# a named disk volume when SRC is a bare name, and a disk private to the sandbox
+# when SRC is empty.
+_msb_volume() {
+  _mv_src=${1%%:*}
+  _mv_rest=${1#*:}
+  _mv_dst=${_mv_rest%%:*}
+  _mv_opts=
+  [ "$_mv_rest" != "$_mv_dst" ] && _mv_opts=${_mv_rest#*:}
+  _mv_disk=0
+  glob_match ",$_mv_opts," '*,kind=disk,*' && _mv_disk=1
+  # msb rejects the SELinux relabelling options.
+  _mv_opts=$(_microvm_mount_opts "$_mv_opts" z Z)
+  # A disk is a host file only when given as a path: a bare word names a
+  # volume, even when a file or directory of that name exists here.
+  if [ -n "$_mv_src" ] && ! glob_match "$_mv_src" '/*'; then
+    if [ "$_mv_disk" = 1 ]; then
+      if glob_match "$_mv_src" './*' '../*'; then
+        _mv_src="$(pwd -P)/${_mv_src#./}"
+      fi
+    elif [ -e "$_mv_src" ]; then
+      _mv_src="$(pwd -P)/${_mv_src#./}"
     fi
   fi
-  _dst=${_rest%%:*}
-  _opts=
-  if [ "$_rest" != "$_dst" ]; then
-    for _opt in $(printf %s\\n "${_rest#*:}" | tr ',' ' '); do
-      if glob_match "$_opt" 'z' 'Z'; then
-        debug "Dropping unsupported mount option '$_opt' for msb"
-      else
-        _opts="${_opts:+"${_opts},"}$_opt"
-      fi
-    done
+  # Pick the msb flag from the mount kind, refuse sources that are not images.
+  if [ "$_mv_disk" = 0 ]; then
+    if ! glob_match "$_mv_src" '/*'; then
+      warn "Mount source '%s' is not a host path, msb will use it as a named volume" "$_mv_src"
+    fi
+    printf -- '--volume %s:%s%s\n' "$_mv_src" "$_mv_dst" "${_mv_opts:+":$_mv_opts"}"
+  elif [ -z "$_mv_src" ]; then
+    printf -- '--mount-owned %s:kind=disk%s\n' "$_mv_dst" "${_mv_opts:+",$_mv_opts"}"
+  elif ! glob_match "$_mv_src" '/*'; then
+    printf -- '--mount-named %s:%s:kind=disk%s\n' "$_mv_src" "$_mv_dst" "${_mv_opts:+",$_mv_opts"}"
+  elif ! [ -e "$_mv_src" ]; then
+    error "Disk image '%s' not found" "$_mv_src"
+  elif [ -d "$_mv_src" ]; then
+    error "Mount source '%s' is a directory, it cannot be disk-backed" "$_mv_src"
+  elif ! [ -f "$_mv_src" ]; then
+    error "Mount source '%s' is not a regular file, only disk images can be mounted" "$_mv_src"
+  else
+    if glob_match ",$_mv_opts," '*,size=*'; then
+      error "Disk image '%s' has a size already, remove size= from its mount" "$_mv_src"
+    fi
+    printf -- '--mount-disk %s:%s%s\n' "$_mv_src" "$_mv_dst" "${_mv_opts:+":$_mv_opts"}"
   fi
-  printf %s:%s%s\\n "$_src" "$_dst" "${_opts:+":$_opts"}"
+  unset _mv_src _mv_rest _mv_dst _mv_opts _mv_disk
+}
+
+
+# Warn about the mount specification passed as an argument, SRC:DEST[:OPTIONS],
+# when it is a named disk volume mounted read-write with msb. Disks are block
+# devices: sandboxes writing to the same one at once, e.g. the runners of a
+# pool, may corrupt its filesystem.
+microvm_check_mount() {
+  [ -z "$KRUMIRU_RUNTIME" ] && microvm_runtime
+  [ "$KRUMIRU_RUNTIME" = "msb" ] || return 0
+  _mcm_src=${1%%:*}
+  _mcm_opts=${1#*:}
+  if [ "$_mcm_opts" = "${_mcm_opts#*:}" ]; then
+    _mcm_opts=
+  else
+    _mcm_opts=${_mcm_opts#*:}
+  fi
+  if [ -n "$_mcm_src" ] \
+      && ! glob_match "$_mcm_src" '/*' './*' '../*' \
+      && glob_match ",$_mcm_opts," '*,kind=disk,*' \
+      && ! glob_match ",$_mcm_opts," '*,ro,*'; then
+    warn "Disk volume '%s' is mounted read-write: only one runner at a time may use it, add ro to share it" "$_mcm_src"
+  fi
+  unset _mcm_src _mcm_opts
+}
+
+
+# Print the mount specification passed as an argument, SRC:DEST[:OPTIONS],
+# without the options of disk-backed mounts, for runtimes that only mount
+# directories. Fail on disk images, which have no directory equivalent.
+_microvm_dir_volume() {
+  _mdv_src=${1%%:*}
+  _mdv_rest=${1#*:}
+  _mdv_dst=${_mdv_rest%%:*}
+  _mdv_opts=
+  [ "$_mdv_rest" != "$_mdv_dst" ] && _mdv_opts=${_mdv_rest#*:}
+  _mdv_disk=0
+  glob_match ",$_mdv_opts," '*,kind=disk,*' && _mdv_disk=1
+  # Directories have no use for the options only disks understand.
+  _mdv_opts=$(_microvm_mount_opts "$_mdv_opts" 'size=*' 'format=*' 'fstype=*')
+  # Keep directories, refuse image files, mount other disks as directories.
+  if [ "$_mdv_disk" = 0 ]; then
+    printf %s\\n "$1"
+  elif glob_match "$_mdv_src" '/*' './*' '../*' && [ -f "$_mdv_src" ]; then
+    error "Disk image '%s' can only be mounted with the msb runtime" "$_mdv_src"
+  else
+    warn "Disk-backed mounts need the msb runtime, mounting '%s' as a directory" "$_mdv_dst"
+    printf %s:%s%s\\n "$_mdv_src" "$_mdv_dst" "${_mdv_opts:+":$_mdv_opts"}"
+  fi
+  unset _mdv_src _mdv_rest _mdv_dst _mdv_opts _mdv_disk
 }
 
 
@@ -233,6 +335,9 @@ _msb_create() {
     --name "$KRUMIRU_NAME" \
     --dns-nameserver "$KRUMIRU_DNS" \
     --net "$KRUMIRU_MSB_NET"
+  if [ -n "$KRUMIRU_MSB_NET_RULE" ]; then
+    set -- "$@" --net-rule "$KRUMIRU_MSB_NET_RULE"
+  fi
   if [ "$KRUMIRU_CPUS" != "0" ]; then
     set -- "$@" --cpus "$KRUMIRU_CPUS"
   fi
@@ -242,11 +347,13 @@ _msb_create() {
   if [ -n "$KRUMIRU_VOLS" ]; then
     while IFS= read -r mount || [ -n "$mount" ]; do
       if [ -n "$mount" ]; then
-        set -- "$@" --volume "$(_msb_volume "$mount")"
+        _mc_vol=$(_msb_volume "$mount") || { unset _mc_vol; return 1; }
+        set -- "$@" "${_mc_vol%% *}" "${_mc_vol#* }"
       fi
     done <<EOF
 $(printf %s\\n "$KRUMIRU_VOLS")
 EOF
+    unset _mc_vol
   fi
   verbose "Creating sandbox '${KRUMIRU_NAME}' from $KRUMIRU_IMAGE"
   trace "Running: msb create $* $KRUMIRU_IMAGE"
@@ -266,11 +373,20 @@ _krunvm_create() {
   if [ -n "$KRUMIRU_VOLS" ]; then
     while IFS= read -r mount || [ -n "$mount" ]; do
       if [ -n "$mount" ]; then
-        set -- "$@" --volume "$mount"
+        _kc_vol=$(_microvm_dir_volume "$mount") || { unset _kc_vol; return 1; }
+        if glob_match "$_kc_vol" ':*'; then
+          error "Mount of '%s' has no source, krunvm needs a host directory" "${_kc_vol#:}"
+        fi
+        # krunvm has no named volumes: it reads a bare name as a relative path.
+        if [ -f "${_kc_vol%%:*}" ]; then
+          error "Mount source '%s' is a file, krunvm needs a host directory" "${_kc_vol%%:*}"
+        fi
+        set -- "$@" --volume "$_kc_vol"
       fi
     done <<EOF
 $(printf %s\\n "$KRUMIRU_VOLS")
 EOF
+    unset _kc_vol
   fi
   run_krunvm create "$KRUMIRU_IMAGE" "$@"
 }
@@ -386,15 +502,30 @@ microvm_run() {
       if [ -n "$KRUMIRU_VOLS" ]; then
         while IFS= read -r mount || [ -n "$mount" ]; do
           if [ -n "$mount" ]; then
-            if [ -z "$(printf %s\\n "$mount"|cut -d ':' -f 3)" ]; then
-              set -- --volume "${mount}:Z,rw" "$@"
+            _mr_vol=$(_microvm_dir_volume "$mount") || { unset _mr_vol _mr_dst _mr_opts; return 1; }
+            if glob_match "$_mr_vol" ':*'; then
+              # No source: an anonymous volume, which needs no relabelling.
+              # podman would read DEST:OPTIONS as SRC:DEST: pass ro through
+              # --mount instead.
+              _mr_vol=${_mr_vol#:}
+              _mr_dst=${_mr_vol%%:*}
+              _mr_opts=
+              [ "$_mr_vol" != "$_mr_dst" ] && _mr_opts=${_mr_vol#*:}
+              if glob_match ",$_mr_opts," '*,ro,*'; then
+                set -- --mount "type=volume,destination=${_mr_dst},ro=true" "$@"
+              else
+                set -- --volume "$_mr_dst" "$@"
+              fi
+            elif [ -z "$(printf %s\\n "$_mr_vol"|cut -d ':' -f 3)" ]; then
+              set -- --volume "${_mr_vol}:Z,rw" "$@"
             else
-              set -- --volume "${mount}" "$@"
+              set -- --volume "${_mr_vol}" "$@"
             fi
           fi
         done <<EOF
 $(printf %s\\n "$KRUMIRU_VOLS")
 EOF
+        unset _mr_vol _mr_dst _mr_opts
       fi
       verbose "Starting container '${KRUMIRU_NAME}' with entrypoint $KRUMIRU_ENTRYPOINT"
       trace "Running: podman run $*"

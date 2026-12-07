@@ -246,10 +246,41 @@ Jobs, which may be untrusted, can only reach the public internet, not hosts on p
 Set the `KRUMIRU_MSB_NET` environment variable to another profile to widen this,
 e.g. `public,private` to also reach LAN hosts such as internal registries.
 `all` also exposes the services of the host: avoid it unless you trust all jobs.
+For finer control, set `KRUMIRU_MSB_NET_RULE` to [network rules][net-rule], passed to `msb create --net-rule`.
+Rules are comma-separated, as `<action>[:<direction>]@<target>[:<proto>[:<ports>]]`,
+and are evaluated before the rules of the profile, so they can widen or narrow it.
+The following keeps the default profile, adds one registry on the LAN and blocks SSH everywhere:
+
+```sh
+KRUMIRU_MSB_NET_RULE='allow@192.168.1.10:tcp:5000,deny@any:tcp:22'
+```
+
+Prefer IP or CIDR targets for hosts reached over TLS:
+by default, `msb` rejects HTTPS that only a hostname rule allows.
+
+With `msb`, `-M` mounts go through virtiofs, which lacks extended attributes, e.g. for Docker in jobs.
+Add the `kind=disk` option to a mount to opt in for an ext4 disk instead:
+
+```sh
+# A disk private to each runner, removed with it, e.g. for Docker
+runner.sh -M :/var/lib/docker:kind=disk,size=10G
+# A named disk volume, created on first use and kept
+runner.sh -M cache:/cache:kind=disk,size=20G
+# An existing disk image on the host
+runner.sh -M /srv/seed.qcow2:/seed:kind=disk,format=qcow2,ro
+```
+
+These are passed to `msb create --mount-owned`, `--mount-named` and `--mount-disk`.
+A disk image is given as a path, starting with `/`, `./` or `../`: a bare word always names a disk volume.
+A named disk volume can only be written by one runner at a time: prefer private disks with several runners.
+Runners warn at start about named disk volumes mounted without `ro`.
+Other runtimes mount named disks as directories, with a warning, and refuse disk images.
+podman mounts private disks as anonymous volumes; krunvm refuses them, as it needs a host directory.
 
   [built]: https://github.com/efrecon/krumiru/blob/main/.github/workflows/images.yml
   [issue]: https://github.com/efrecon/krumiru/issues/22
   [requirements]: https://github.com/containers/krunvm#installation
+  [net-rule]: https://github.com/superradcompany/microsandbox/blob/main/docs/cli/sandbox-commands.mdx
 
 
 ## GitHub Token
@@ -468,8 +499,9 @@ To migrate to `msb`, check the following:
 
 - **Network**: contrary to `podman+krun` and `krunvm`, jobs can only reach the public internet by default.
   Jobs that reach internal hosts, e.g. private registries, need a wider profile in `KRUMIRU_MSB_NET`,
+  or rules in `KRUMIRU_MSB_NET_RULE`,
   see [Requirements][reqs].
-- **Mounts**: `-M` mounts are passed to `msb create --volume`.
+- **Mounts**: `-M` mounts are passed to `msb create --volume`, unless they opt in for a disk with `kind=disk`.
   The SELinux relabelling options `z` and `Z` are not supported by `msb` and are dropped; `ro` and `rw` are kept.
   Relative host directories that exist are made absolute.
   Any other source that is not an absolute path, e.g. `cache` when there is no `./cache`, is a named `msb` volume,

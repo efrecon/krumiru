@@ -114,11 +114,47 @@ test_run_msb_job_state_lagging_behind() {
 }
 
 test_msb_volume_drops_selinux_options() {
-  assert_eq "/a:/b" "$(_msb_volume /a:/b)"
-  assert_eq "/a:/b:ro" "$(_msb_volume /a:/b:ro)"
-  assert_eq "/a:/b:rw" "$(_msb_volume /a:/b:Z,rw)"
-  assert_eq "/a:/b:ro" "$(_msb_volume /a:/b:z,ro)"
-  assert_eq "/a:/b" "$(_msb_volume /a:/b:Z)"
+  assert_eq "--volume /a:/b" "$(_msb_volume /a:/b)"
+  assert_eq "--volume /a:/b:ro" "$(_msb_volume /a:/b:ro)"
+  assert_eq "--volume /a:/b:rw" "$(_msb_volume /a:/b:Z,rw)"
+  assert_eq "--volume /a:/b:ro" "$(_msb_volume /a:/b:z,ro)"
+  assert_eq "--volume /a:/b" "$(_msb_volume /a:/b:Z)"
+}
+
+test_msb_volume_disk_kinds() {
+  : > "$TEST_TMP/seed.raw"
+  assert_eq "--mount-named cache:/d:kind=disk,size=1G" \
+    "$(_msb_volume cache:/d:kind=disk,size=1G)"
+  assert_eq "--mount-disk $TEST_TMP/seed.raw:/seed:fstype=ext4,ro" \
+    "$(_msb_volume "$TEST_TMP/seed.raw:/seed:kind=disk,fstype=ext4,ro")"
+  assert_eq "--mount-owned /var/lib/docker:kind=disk,size=10G" \
+    "$(_msb_volume :/var/lib/docker:kind=disk,size=10G)"
+  assert_eq "--mount-owned /d:kind=disk,size=1G" "$(_msb_volume :/d:Z,kind=disk,size=1G)"
+}
+
+# A bare name is a named disk volume, even when a file or directory of that
+# name exists in the current directory. ./ makes it a host path.
+test_msb_volume_disk_names_shadow_local_files() {
+  cd "$TEST_TMP"
+  mkdir cache
+  : > seed.raw
+  assert_eq "--mount-named cache:/d:kind=disk,size=1G" "$(_msb_volume cache:/d:kind=disk,size=1G)"
+  assert_eq "--mount-named seed.raw:/d:kind=disk,size=1G" "$(_msb_volume seed.raw:/d:kind=disk,size=1G)"
+  assert_eq "--mount-disk $TEST_TMP/seed.raw:/d" "$(_msb_volume ./seed.raw:/d:kind=disk)"
+  assert_fails _msb_volume ./cache:/d:kind=disk,size=1G
+  assert_contains "$TEST_TMP/out" "is a directory"
+}
+
+test_msb_volume_rejects_bad_disks() {
+  : > "$TEST_TMP/seed.raw"
+  assert_fails _msb_volume "$TEST_TMP:/d:kind=disk,size=1G"
+  assert_contains "$TEST_TMP/out" "is a directory, it cannot be disk-backed"
+  assert_fails _msb_volume "$TEST_TMP/seed.raw:/d:kind=disk,size=1G"
+  assert_contains "$TEST_TMP/out" "has a size already"
+  assert_fails _msb_volume "$TEST_TMP/missing.raw:/d:kind=disk"
+  assert_contains "$TEST_TMP/out" "not found"
+  assert_fails _msb_volume /dev/null:/d:kind=disk
+  assert_contains "$TEST_TMP/out" "'/dev/null' is not a regular file"
 }
 
 test_run_msb_translates_volumes() {
@@ -127,6 +163,35 @@ test_run_msb_translates_volumes() {
   microvm_run -n vm -e /ep -v /cache:/cache:Z,rw -- img
   assert_contains "$TEST_TMP/msb.log" "--volume /cache:/cache:rw "
   assert_not_contains "$TEST_TMP/msb.log" "Z"
+}
+
+test_check_mount_warns_on_shared_disks() {
+  use_fake_msb
+  microvm_runtime msb
+  microvm_check_mount cache:/c:kind=disk,size=1G 2> "$TEST_TMP/err"
+  assert_contains "$TEST_TMP/err" "Disk volume 'cache' is mounted read-write"
+  for mount in cache:/c:kind=disk,ro :/d:kind=disk,size=1G ./seed.raw:/s:kind=disk cache:/c /a:/b; do
+    microvm_check_mount "$mount" 2> "$TEST_TMP/err"
+    assert_eq "" "$(cat "$TEST_TMP/err")" "no warning for $mount"
+  done
+  microvm_runtime podman
+  microvm_check_mount cache:/c:kind=disk,size=1G 2> "$TEST_TMP/err"
+  assert_eq "" "$(cat "$TEST_TMP/err")" "no warning without msb"
+}
+
+test_run_msb_disk_mounts() {
+  use_fake_msb
+  microvm_runtime msb
+  microvm_run -n vm -e /ep -v /cache:/cache -v :/var/lib/docker:kind=disk,size=10G -- img
+  assert_contains "$TEST_TMP/msb.log" \
+    "--volume /cache:/cache --mount-owned /var/lib/docker:kind=disk,size=10G img"
+}
+
+test_run_msb_fails_on_bad_disk_mount() {
+  use_fake_msb
+  microvm_runtime msb
+  assert_fails microvm_run -n vm -e /ep -v "$TEST_TMP:/d:kind=disk" -- img
+  assert_not_contains "$TEST_TMP/msb.log" "create "
 }
 
 test_run_msb_omits_zero_resources() {
@@ -139,6 +204,17 @@ test_run_msb_omits_zero_resources() {
   assert_contains "$log" "create --name vm --dns-nameserver 1.1.1.1 --net all img"
   assert_not_contains "$log" "--cpus"
   assert_not_contains "$log" "--memory"
+  assert_not_contains "$log" "--net-rule"
+}
+
+test_run_msb_passes_net_rule() {
+  use_fake_msb
+  microvm_runtime msb
+  # shellcheck disable=SC2034 # Used in lib/microvm.sh
+  KRUMIRU_MSB_NET_RULE='allow@192.168.1.10:tcp:5000,deny@any:tcp:22'
+  microvm_run -n vm -e /ep -- img
+  assert_contains "$TEST_TMP/msb.log" \
+    "--net public --net-rule allow@192.168.1.10:tcp:5000,deny@any:tcp:22 img"
 }
 
 test_msb_list_delete_pull() {
@@ -283,6 +359,67 @@ test_run_builds_podman_command() {
   assert_eq 1 "$(count_lines "$TEST_TMP/podman.runs")"
 }
 
+test_run_podman_falls_back_from_disk_mounts() {
+  microvm_runtime podman
+  microvm_run -n vm -e /ep -v cache:/c:kind=disk,size=1G -v :/d:kind=disk,size=1G,ro -- img
+  log=$TEST_TMP/podman.log
+  assert_contains "$log" "--volume cache:/c:Z,rw"
+  assert_contains "$log" "--mount type=volume,destination=/d,ro=true "
+  assert_not_contains "$log" "/d:"
+  assert_not_contains "$log" "kind="
+  assert_not_contains "$log" "size="
+}
+
+test_run_podman_private_disk_without_options() {
+  microvm_runtime podman
+  microvm_run -n vm -e /ep -v :/d:kind=disk,size=1G -- img
+  assert_contains "$TEST_TMP/podman.log" "--volume /d "
+}
+
+test_run_podman_rejects_disk_images() {
+  microvm_runtime podman
+  : > "$TEST_TMP/seed.raw"
+  assert_fails microvm_run -n vm -e /ep -v "$TEST_TMP/seed.raw:/seed:kind=disk" -- img
+  assert_contains "$TEST_TMP/out" "can only be mounted with the msb runtime"
+}
+
+# As with msb, a bare word names a volume, even when a local file has its name.
+test_dir_volume_keeps_bare_disk_names() {
+  cd "$TEST_TMP"
+  : > cache
+  assert_eq "cache:/c" "$(_microvm_dir_volume cache:/c:kind=disk,size=1G 2>/dev/null)"
+}
+
+test_krunvm_create_disk_mounts() {
+  # No krunvm in the fixtures: record its arguments instead.
+  # shellcheck disable=SC2329 # Called by _krunvm_create
+  run_krunvm() { printf '%s\n' "$*" > "$TEST_TMP/krunvm.args"; }
+  # shellcheck disable=SC2034 # Used in lib/microvm.sh
+  KRUMIRU_CPUS=1 KRUMIRU_MEM=512 KRUMIRU_DNS=1.1.1.1 KRUMIRU_NAME=vm
+  KRUMIRU_VOLS=/a:/b:kind=disk,size=1G
+  _krunvm_create img
+  assert_contains "$TEST_TMP/krunvm.args" "--volume /a:/b"
+  assert_not_contains "$TEST_TMP/krunvm.args" "kind="
+  # shellcheck disable=SC2034 # Used in lib/microvm.sh
+  KRUMIRU_VOLS=:/d:kind=disk,size=1G
+  assert_fails _krunvm_create img
+  assert_contains "$TEST_TMP/out" "krunvm needs a host directory"
+}
+
+# krunvm reads a bare disk name as a path: a file of that name is refused.
+test_krunvm_create_rejects_bare_disk_files() {
+  # shellcheck disable=SC2329 # Called by _krunvm_create
+  run_krunvm() { printf '%s\n' "$*" > "$TEST_TMP/krunvm.args"; }
+  cd "$TEST_TMP"
+  : > cache
+  # shellcheck disable=SC2034 # Used in lib/microvm.sh
+  KRUMIRU_CPUS=1 KRUMIRU_MEM=512 KRUMIRU_DNS=1.1.1.1 KRUMIRU_NAME=vm
+  # shellcheck disable=SC2034 # Used in lib/microvm.sh
+  KRUMIRU_VOLS=cache:/c:kind=disk,size=1G
+  assert_fails _krunvm_create img
+  assert_contains "$TEST_TMP/out" "is a file, krunvm needs a host directory"
+}
+
 test_run_requires_name() {
   microvm_runtime podman
   assert_fails microvm_run -- img
@@ -319,10 +456,15 @@ test_msb_pull_fails_on_first_error() {
 
 test_msb_volume_resolves_relative_paths() {
   mkdir -p "$TEST_TMP/cache"
-  assert_eq "$TEST_TMP/cache:/opt/cache" "$(_msb_volume cache:/opt/cache)"
-  assert_eq "$TEST_TMP/cache:/opt/cache:ro" "$(_msb_volume ./cache:/opt/cache:Z,ro)"
-  assert_eq "missing:/opt/x" "$(_msb_volume missing:/opt/x 2> "$TEST_TMP/err")"
+  assert_eq "--volume $TEST_TMP/cache:/opt/cache" "$(_msb_volume cache:/opt/cache)"
+  assert_eq "--volume $TEST_TMP/cache:/opt/cache:ro" "$(_msb_volume ./cache:/opt/cache:Z,ro)"
+  assert_eq "--volume missing:/opt/x" "$(_msb_volume missing:/opt/x 2> "$TEST_TMP/err")"
   assert_contains "$TEST_TMP/err" "named volume"
+}
+
+test_msb_volume_logs_percent_signs() {
+  _msb_volume 100%cache:/opt/x 2> "$TEST_TMP/err" >/dev/null
+  assert_contains "$TEST_TMP/err" "Mount source '100%cache' is not a host path"
 }
 
 # Prepend the fake curl to the PATH
