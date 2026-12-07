@@ -432,6 +432,11 @@ test_msb_volume_resolves_relative_paths() {
   assert_contains "$TEST_TMP/err" "named volume"
 }
 
+test_msb_volume_logs_percent_signs() {
+  _msb_volume 100%cache:/opt/x 2> "$TEST_TMP/err" >/dev/null
+  assert_contains "$TEST_TMP/err" "Mount source '100%cache' is not a host path"
+}
+
 # Prepend the fake curl to the PATH
 use_fake_curl() {
   PATH="$TESTS_ROOTDIR/fixtures/curl:$PATH"

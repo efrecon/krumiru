@@ -157,7 +157,7 @@ _msb_volume() {
   if [ "$_mv_rest" != "$_mv_dst" ]; then
     for _mv_opt in $(printf %s\\n "${_mv_rest#*:}" | tr ',' ' '); do
       if glob_match "$_mv_opt" 'z' 'Z'; then
-        debug "Dropping unsupported mount option '$_mv_opt' for msb"
+        debug "Dropping unsupported mount option '%s' for msb" "$_mv_opt"
       elif [ "$_mv_opt" = "kind=disk" ]; then
         _mv_disk=1
       else
@@ -178,7 +178,7 @@ _msb_volume() {
   fi
   if [ "$_mv_disk" = 0 ]; then
     if ! glob_match "$_mv_src" '/*'; then
-      warn "Mount source '$_mv_src' is not a host path, msb will use it as a named volume"
+      warn "Mount source '%s' is not a host path, msb will use it as a named volume" "$_mv_src"
     fi
     printf -- '--volume %s:%s%s\n' "$_mv_src" "$_mv_dst" "${_mv_opts:+":$_mv_opts"}"
   elif [ -z "$_mv_src" ]; then
