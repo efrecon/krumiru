@@ -487,7 +487,10 @@ microvm_run() {
             _pr_vol=$(_microvm_dir_volume "$mount") || return
             if glob_match "$_pr_vol" ':*'; then
               # No source: an anonymous volume, which needs no relabelling.
-              set -- --volume "${_pr_vol#:}" "$@"
+              # Pass its destination only, podman would read DEST:OPTIONS as
+              # SRC:DEST.
+              _pr_vol=${_pr_vol#:}
+              set -- --volume "${_pr_vol%%:*}" "$@"
             elif [ -z "$(printf %s\\n "$_pr_vol"|cut -d ':' -f 3)" ]; then
               set -- --volume "${_pr_vol}:Z,rw" "$@"
             else
