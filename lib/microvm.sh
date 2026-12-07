@@ -337,12 +337,13 @@ _msb_create() {
   if [ -n "$KRUMIRU_VOLS" ]; then
     while IFS= read -r mount || [ -n "$mount" ]; do
       if [ -n "$mount" ]; then
-        _mc_vol=$(_msb_volume "$mount") || return
+        _mc_vol=$(_msb_volume "$mount") || { unset _mc_vol; return 1; }
         set -- "$@" "${_mc_vol%% *}" "${_mc_vol#* }"
       fi
     done <<EOF
 $(printf %s\\n "$KRUMIRU_VOLS")
 EOF
+    unset _mc_vol
   fi
   verbose "Creating sandbox '${KRUMIRU_NAME}' from $KRUMIRU_IMAGE"
   trace "Running: msb create $* $KRUMIRU_IMAGE"
@@ -362,7 +363,7 @@ _krunvm_create() {
   if [ -n "$KRUMIRU_VOLS" ]; then
     while IFS= read -r mount || [ -n "$mount" ]; do
       if [ -n "$mount" ]; then
-        _kc_vol=$(_microvm_dir_volume "$mount") || return
+        _kc_vol=$(_microvm_dir_volume "$mount") || { unset _kc_vol; return 1; }
         if glob_match "$_kc_vol" ':*'; then
           error "Mount of '%s' has no source, krunvm needs a host directory" "${_kc_vol#:}"
         fi
@@ -371,6 +372,7 @@ _krunvm_create() {
     done <<EOF
 $(printf %s\\n "$KRUMIRU_VOLS")
 EOF
+    unset _kc_vol
   fi
   run_krunvm create "$KRUMIRU_IMAGE" "$@"
 }
@@ -486,22 +488,23 @@ microvm_run() {
       if [ -n "$KRUMIRU_VOLS" ]; then
         while IFS= read -r mount || [ -n "$mount" ]; do
           if [ -n "$mount" ]; then
-            _pr_vol=$(_microvm_dir_volume "$mount") || return
-            if glob_match "$_pr_vol" ':*'; then
+            _mr_vol=$(_microvm_dir_volume "$mount") || { unset _mr_vol; return 1; }
+            if glob_match "$_mr_vol" ':*'; then
               # No source: an anonymous volume, which needs no relabelling.
               # Pass its destination only, podman would read DEST:OPTIONS as
               # SRC:DEST.
-              _pr_vol=${_pr_vol#:}
-              set -- --volume "${_pr_vol%%:*}" "$@"
-            elif [ -z "$(printf %s\\n "$_pr_vol"|cut -d ':' -f 3)" ]; then
-              set -- --volume "${_pr_vol}:Z,rw" "$@"
+              _mr_vol=${_mr_vol#:}
+              set -- --volume "${_mr_vol%%:*}" "$@"
+            elif [ -z "$(printf %s\\n "$_mr_vol"|cut -d ':' -f 3)" ]; then
+              set -- --volume "${_mr_vol}:Z,rw" "$@"
             else
-              set -- --volume "${_pr_vol}" "$@"
+              set -- --volume "${_mr_vol}" "$@"
             fi
           fi
         done <<EOF
 $(printf %s\\n "$KRUMIRU_VOLS")
 EOF
+        unset _mr_vol
       fi
       verbose "Starting container '${KRUMIRU_NAME}' with entrypoint $KRUMIRU_ENTRYPOINT"
       trace "Running: podman run $*"
