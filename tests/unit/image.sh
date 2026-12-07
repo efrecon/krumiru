@@ -20,30 +20,30 @@ use_fake_curl() {
 
 test_resolve_pinned_is_unchanged() {
   use_fake_curl
-  assert_eq "o/i@sha256:abc" "$(microvm_resolve o/i@sha256:abc)"
+  assert_eq "o/i@sha256:abc" "$(image_resolve o/i@sha256:abc)"
   assert_eq 0 "$(count_lines "$TEST_TMP/curl.log")" "no registry request"
 }
 
 test_resolve_tag_to_digest() {
   use_fake_curl
-  assert_eq "ghcr.io/o/i@sha256:feedface" "$(microvm_resolve ghcr.io/o/i:latest)"
+  assert_eq "ghcr.io/o/i@sha256:feedface" "$(image_resolve ghcr.io/o/i:latest)"
   assert_contains "$TEST_TMP/curl.log" "https://ghcr.io/v2/o/i/manifests/latest"
   assert_contains "$TEST_TMP/curl.log" "application/vnd.oci.image.index.v1+json"
 }
 
 test_resolve_default_tag_and_port() {
   use_fake_curl
-  assert_eq "localhost:5000/o/i@sha256:feedface" "$(microvm_resolve localhost:5000/o/i)"
+  assert_eq "localhost:5000/o/i@sha256:feedface" "$(image_resolve localhost:5000/o/i)"
   assert_contains "$TEST_TMP/curl.log" "https://localhost:5000/v2/o/i/manifests/latest"
 }
 
 test_resolve_docker_hub_names() {
   use_fake_curl
-  assert_eq "alpine@sha256:feedface" "$(microvm_resolve alpine:3.22)"
+  assert_eq "alpine@sha256:feedface" "$(image_resolve alpine:3.22)"
   assert_contains "$TEST_TMP/curl.log" "https://registry-1.docker.io/v2/library/alpine/manifests/3.22"
-  assert_eq "docker.io/library/alpine@sha256:feedface" "$(microvm_resolve docker.io/library/alpine)"
+  assert_eq "docker.io/library/alpine@sha256:feedface" "$(image_resolve docker.io/library/alpine)"
   assert_contains "$TEST_TMP/curl.log" "https://registry-1.docker.io/v2/library/alpine/manifests/latest"
-  assert_eq "o/i@sha256:feedface" "$(microvm_resolve o/i:v1)"
+  assert_eq "o/i@sha256:feedface" "$(image_resolve o/i:v1)"
   assert_contains "$TEST_TMP/curl.log" "https://registry-1.docker.io/v2/o/i/manifests/v1"
 }
 
@@ -51,7 +51,7 @@ test_resolve_with_anonymous_token() {
   use_fake_curl
   FAKE_CURL_MODE=auth
   export FAKE_CURL_MODE
-  assert_eq "ghcr.io/o/i@sha256:feedface" "$(microvm_resolve ghcr.io/o/i:latest)"
+  assert_eq "ghcr.io/o/i@sha256:feedface" "$(image_resolve ghcr.io/o/i:latest)"
   assert_contains "$TEST_TMP/curl.log" "https://auth.example/token?service=registry.example&scope=repository:o/i:pull"
   assert_contains "$TEST_TMP/curl.log" "Authorization: Bearer faketoken"
   assert_eq 3 "$(grep -c -- '--connect-timeout 10 --max-time 30' "$TEST_TMP/curl.log")" \
@@ -62,7 +62,7 @@ test_resolve_falls_back_on_errors() {
   use_fake_curl
   for FAKE_CURL_MODE in 404 fail hang; do
     export FAKE_CURL_MODE
-    assert_eq "ghcr.io/o/i:latest" "$(microvm_resolve ghcr.io/o/i:latest 2> "$TEST_TMP/err")" \
+    assert_eq "ghcr.io/o/i:latest" "$(image_resolve ghcr.io/o/i:latest 2> "$TEST_TMP/err")" \
       "unchanged reference on $FAKE_CURL_MODE"
     assert_contains "$TEST_TMP/err" "Cannot resolve digest"
   done
@@ -74,10 +74,10 @@ test_resolve_through_proxy() {
   FAKE_CURL_PROXY=1
   FAKE_CURL_MODE=auth
   export FAKE_CURL_PROXY FAKE_CURL_MODE
-  assert_eq "ghcr.io/o/i@sha256:feedface" "$(microvm_resolve ghcr.io/o/i:latest)"
+  assert_eq "ghcr.io/o/i@sha256:feedface" "$(image_resolve ghcr.io/o/i:latest)"
   assert_contains "$TEST_TMP/curl.log" "Authorization: Bearer faketoken"
   FAKE_CURL_MODE=404
-  assert_eq "ghcr.io/o/i:latest" "$(microvm_resolve ghcr.io/o/i:latest 2> "$TEST_TMP/err")"
+  assert_eq "ghcr.io/o/i:latest" "$(image_resolve ghcr.io/o/i:latest 2> "$TEST_TMP/err")"
   assert_contains "$TEST_TMP/err" "HTTP status: '404'"
 }
 
@@ -98,7 +98,7 @@ test_prune_keeps_latest() {
   use_fake_msb
   microvm_runtime msb
   seed_msb_images
-  microvm_prune ghcr.io/o/i@sha256:d4 2
+  image_prune ghcr.io/o/i@sha256:d4 2
   assert_contains "$TEST_TMP/msb.images" "ghcr.io/o/i@sha256:d4"
   assert_contains "$TEST_TMP/msb.images" "ghcr.io/o/i@sha256:d3"
   assert_not_contains "$TEST_TMP/msb.images" "ghcr.io/o/i@sha256:d2"
@@ -111,7 +111,7 @@ test_prune_always_keeps_current() {
   use_fake_msb
   microvm_runtime msb
   seed_msb_images
-  microvm_prune ghcr.io/o/i@sha256:d1 1
+  image_prune ghcr.io/o/i@sha256:d1 1
   assert_contains "$TEST_TMP/msb.images" "ghcr.io/o/i@sha256:d1"
   assert_eq 0 "$(grep -c 'o/i@sha256:d[234]' "$TEST_TMP/msb.images")" "all others removed"
 }
@@ -121,7 +121,7 @@ test_prune_skips_images_in_use() {
   microvm_runtime msb
   seed_msb_images
   echo "ghcr.io/o/i@sha256:d1" > "$TEST_TMP/msb.inuse"
-  microvm_prune ghcr.io/o/i@sha256:d4 1
+  image_prune ghcr.io/o/i@sha256:d4 1
   assert_contains "$TEST_TMP/msb.images" "ghcr.io/o/i@sha256:d1" "image in use is kept"
   assert_not_contains "$TEST_TMP/msb.images" "ghcr.io/o/i@sha256:d2"
 }
@@ -130,11 +130,11 @@ test_prune_disabled_or_not_applicable() {
   use_fake_msb
   microvm_runtime msb
   seed_msb_images
-  microvm_prune ghcr.io/o/i@sha256:d4 0
-  microvm_prune ghcr.io/o/i:latest 1
+  image_prune ghcr.io/o/i@sha256:d4 0
+  image_prune ghcr.io/o/i:latest 1
   assert_eq 6 "$(count_lines "$TEST_TMP/msb.images")" "nothing removed"
   microvm_runtime podman
-  microvm_prune ghcr.io/o/i@sha256:d4 1
+  image_prune ghcr.io/o/i@sha256:d4 1
   assert_not_contains "$TEST_TMP/podman.log" "image"
 }
 
@@ -145,7 +145,7 @@ test_prune_nothing_when_listing_fails() {
   seed_msb_images
   FAKE_MSB_LIST_FAILS=1
   export FAKE_MSB_LIST_FAILS
-  if microvm_prune ghcr.io/o/i@sha256:d4 1; then fail "failing to list should be reported"; fi
+  if image_prune ghcr.io/o/i@sha256:d4 1; then fail "failing to list should be reported"; fi
   assert_eq 6 "$(count_lines "$TEST_TMP/msb.images")" "nothing removed"
 }
 
@@ -156,7 +156,7 @@ test_resolve_token_fields() {
   export FAKE_CURL_MODE FAKE_CURL_TOKEN_FIELDS
   for FAKE_CURL_TOKEN_FIELDS in token access_token; do
     : > "$TEST_TMP/curl.log"
-    assert_eq "ghcr.io/o/i@sha256:feedface" "$(microvm_resolve ghcr.io/o/i:latest)" \
+    assert_eq "ghcr.io/o/i@sha256:feedface" "$(image_resolve ghcr.io/o/i:latest)" \
       "resolved with $FAKE_CURL_TOKEN_FIELDS only"
     assert_contains "$TEST_TMP/curl.log" "Authorization: Bearer faketoken"
   done

@@ -476,7 +476,7 @@ while true; do
   if [ "$KRUMIRU_RUNTIME" = "msb" ]; then
     now=$(date +%s)
     if [ -z "$resolved" ] || [ "$((now - resolved))" -ge "$RUNNER_REFRESH" ]; then
-      image=$(microvm_resolve "$RUNNER_IMAGE")
+      image=$(image_resolve "$RUNNER_IMAGE")
       if [ "$image" != "$RUNNER_IMAGE_RUN" ]; then
         verbose "Running $RUNNER_IMAGE as $image"
       fi
@@ -495,7 +495,7 @@ while true; do
 
   # Once a new image has been pulled, remove old ones, keeping the latest.
   # Failing to list images is not an error: pruning is retried at next loop.
-  if [ "$RUNNER_IMAGE_RUN" != "$pruned" ] && microvm_prune "$RUNNER_IMAGE_RUN" "$RUNNER_KEEP"; then
+  if [ "$RUNNER_IMAGE_RUN" != "$pruned" ] && image_prune "$RUNNER_IMAGE_RUN" "$RUNNER_KEEP"; then
     pruned=$RUNNER_IMAGE_RUN
   fi
 
