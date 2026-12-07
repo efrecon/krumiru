@@ -153,6 +153,8 @@ test_msb_volume_rejects_bad_disks() {
   assert_contains "$TEST_TMP/out" "has a size already"
   assert_fails _msb_volume "$TEST_TMP/missing.raw:/d:kind=disk"
   assert_contains "$TEST_TMP/out" "not found"
+  assert_fails _msb_volume /dev/null:/d:kind=disk
+  assert_contains "$TEST_TMP/out" "'/dev/null' is not a regular file"
 }
 
 test_run_msb_translates_volumes() {

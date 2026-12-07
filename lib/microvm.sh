@@ -185,15 +185,17 @@ _msb_volume() {
     printf -- '--mount-owned %s:kind=disk%s\n' "$_mv_dst" "${_mv_opts:+",$_mv_opts"}"
   elif ! glob_match "$_mv_src" '/*'; then
     printf -- '--mount-named %s:%s:kind=disk%s\n' "$_mv_src" "$_mv_dst" "${_mv_opts:+",$_mv_opts"}"
+  elif ! [ -e "$_mv_src" ]; then
+    error "Disk image '%s' not found" "$_mv_src"
   elif [ -d "$_mv_src" ]; then
     error "Mount source '%s' is a directory, it cannot be disk-backed" "$_mv_src"
-  elif [ -f "$_mv_src" ]; then
+  elif ! [ -f "$_mv_src" ]; then
+    error "Mount source '%s' is not a regular file, only disk images can be mounted" "$_mv_src"
+  else
     if glob_match ",$_mv_opts," '*,size=*'; then
       error "Disk image '%s' has a size already, remove size= from its mount" "$_mv_src"
     fi
     printf -- '--mount-disk %s:%s%s\n' "$_mv_src" "$_mv_dst" "${_mv_opts:+":$_mv_opts"}"
-  else
-    error "Disk image '%s' not found" "$_mv_src"
   fi
   unset _mv_src _mv_rest _mv_dst _mv_opts _mv_disk _mv_opt
 }
