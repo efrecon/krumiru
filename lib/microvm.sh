@@ -245,7 +245,7 @@ _microvm_dir_volume() {
   fi
   if [ "$_mdv_disk" = 0 ]; then
     printf %s\\n "$1"
-  elif [ -f "$_mdv_src" ]; then
+  elif glob_match "$_mdv_src" '/*' './*' '../*' && [ -f "$_mdv_src" ]; then
     error "Disk image '%s' can only be mounted with the msb runtime" "$_mdv_src"
   else
     warn "Disk-backed mounts need the msb runtime, mounting '%s' as a directory" "$_mdv_dst"

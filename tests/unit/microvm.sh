@@ -377,6 +377,13 @@ test_run_podman_rejects_disk_images() {
   assert_contains "$TEST_TMP/out" "can only be mounted with the msb runtime"
 }
 
+# As with msb, a bare word names a volume, even when a local file has its name.
+test_dir_volume_keeps_bare_disk_names() {
+  cd "$TEST_TMP"
+  : > cache
+  assert_eq "cache:/c" "$(_microvm_dir_volume cache:/c:kind=disk,size=1G 2>/dev/null)"
+}
+
 test_krunvm_create_disk_mounts() {
   # No krunvm in the fixtures: record its arguments instead.
   run_krunvm() { printf '%s\n' "$*" > "$TEST_TMP/krunvm.args"; }
