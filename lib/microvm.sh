@@ -261,6 +261,66 @@ EOF
   run_krunvm create "$KRUMIRU_IMAGE" "$@"
 }
 
+# Run the image passed as the first argument in a msb sandbox, with the other
+# arguments passed to the entrypoint, as set by microvm_run. Without a
+# terminal, msb run only prints the output of its command once it has ended.
+# msb exec --stream relays output as it comes, but kills its command with
+# SIGKILL when interrupted, e.g. ctrl+c, so the runner cannot unregister.
+# Instead, boot an idle sandbox, and run the entrypoint in it as a detached job,
+# which lives on its own. Relay its output as it comes with msb logs, and get
+# its exit status from msb jobs, as msb wait does not report it.
+_msb_run() {
+  _msb_create "$1" || return
+  shift
+  verbose "Starting entrypoint $KRUMIRU_ENTRYPOINT in sandbox '${KRUMIRU_NAME}'"
+  trace "Running: msb exec -d --no-stdin $KRUMIRU_NAME -- $KRUMIRU_ENTRYPOINT $*"
+  # Record the PID of the entrypoint, to signal it from microvm_stop. exec
+  # keeps the PID of the wrapper shell.
+  # shellcheck disable=SC2016 # Expanded by the shell in the sandbox
+  _msr_job=$(msb exec -d --no-stdin "$KRUMIRU_NAME" -- \
+              sh -c 'echo "$$" > "$0" && exec "$@"' "$_MSB_PIDFILE" \
+                "$KRUMIRU_ENTRYPOINT" "$@" </dev/null) || { set -- "$?"; unset _msr_job; return "$1"; }
+  debug "Entrypoint runs as job $_msr_job"
+  # Replays output from the start, and ends with the job, or the sandbox.
+  _msr_status=0
+  msb logs -f --job "$_msr_job" "$KRUMIRU_NAME" || _msr_status=$?
+  # The state of the job might lag behind the end of its output: check it a few
+  # times before deciding that it still runs. A failed query leaves the state
+  # unknown, and is retried as well.
+  _msr_tries=0
+  _msr_state=$(_msb_job "$KRUMIRU_NAME" "$_msr_job" state) || _msr_state=unknown
+  while { [ "$_msr_state" = "running" ] || [ "$_msr_state" = "unknown" ]; } && [ "$_msr_tries" -lt 5 ]; do
+    sleep 0.2
+    _msr_tries=$((_msr_tries+1))
+    _msr_state=$(_msb_job "$KRUMIRU_NAME" "$_msr_job" state) || _msr_state=unknown
+  done
+  if [ "$_msr_state" = "running" ] || [ "$_msr_state" = "unknown" ]; then
+    # msb logs was interrupted, e.g. ctrl+c, or the end of the job cannot be
+    # confirmed. Leave the entrypoint running, for the caller to terminate it
+    # through microvm_stop or microvm_wait, and let it clean up.
+    debug "Entrypoint of sandbox '${KRUMIRU_NAME}' still running, or in an unknown state ($_msr_state)"
+    if [ "$_msr_status" = 0 ]; then _msr_status=1; fi
+  else
+    # The job has ended, or the sandbox was stopped, and the job is gone.
+    _msr_code=$(_msb_job "$KRUMIRU_NAME" "$_msr_job" exit_code || true)
+    # return only takes 0-255: larger codes could wrap to a success.
+    if glob_match "$_msr_code" '' '*[!0-9]*' || ! [ "$_msr_code" -le 255 ] 2>/dev/null; then
+      _msr_status=1
+    else
+      _msr_status=$_msr_code
+    fi
+    # The sandbox idles once the entrypoint has ended. Stop it, so that it ends
+    # as with msb run. Nothing runs in it anymore: there is no need to wait. It
+    # might also already be stopped or removed.
+    if ! msb stop -f "$KRUMIRU_NAME" >/dev/null 2>&1; then
+      debug "Sandbox '${KRUMIRU_NAME}' already stopped"
+    fi
+  fi
+  set -- "$_msr_status"
+  unset _msr_job _msr_status _msr_tries _msr_state _msr_code
+  return "$1"
+}
+
 
 microvm_run() {
   [ -z "$KRUMIRU_RUNTIME" ] && microvm_runtime
@@ -302,61 +362,7 @@ microvm_run() {
 
   case "$KRUMIRU_RUNTIME" in
     msb)
-      # Without a terminal, msb run only prints the output of its command once
-      # it has ended. msb exec --stream relays output as it comes, but kills
-      # its command with SIGKILL when interrupted, e.g. ctrl+c, so the runner
-      # cannot unregister. Instead, boot an idle sandbox, and run the entrypoint
-      # in it as a detached job, which lives on its own. Relay its output as it
-      # comes with msb logs, and get its exit status from msb jobs, as msb wait
-      # does not report it.
-      _msb_create "$1" || return
-      shift
-      verbose "Starting entrypoint $KRUMIRU_ENTRYPOINT in sandbox '${KRUMIRU_NAME}'"
-      trace "Running: msb exec -d --no-stdin $KRUMIRU_NAME -- $KRUMIRU_ENTRYPOINT $*"
-      # Record the PID of the entrypoint, to signal it from microvm_stop. exec
-      # keeps the PID of the wrapper shell.
-      # shellcheck disable=SC2016 # Expanded by the shell in the sandbox
-      _job=$(msb exec -d --no-stdin "$KRUMIRU_NAME" -- \
-              sh -c 'echo "$$" > "$0" && exec "$@"' "$_MSB_PIDFILE" \
-                "$KRUMIRU_ENTRYPOINT" "$@" </dev/null) || return
-      debug "Entrypoint runs as job $_job"
-      # Replays output from the start, and ends with the job, or the sandbox.
-      _status=0
-      msb logs -f --job "$_job" "$KRUMIRU_NAME" || _status=$?
-      # The state of the job might lag behind the end of its output: check it
-      # a few times before deciding that it still runs. A failed query leaves
-      # the state unknown, and is retried as well.
-      _tries=0
-      _state=$(_msb_job "$KRUMIRU_NAME" "$_job" state) || _state=unknown
-      while { [ "$_state" = "running" ] || [ "$_state" = "unknown" ]; } && [ "$_tries" -lt 5 ]; do
-        sleep 0.2
-        _tries=$((_tries+1))
-        _state=$(_msb_job "$KRUMIRU_NAME" "$_job" state) || _state=unknown
-      done
-      if [ "$_state" = "running" ] || [ "$_state" = "unknown" ]; then
-        # msb logs was interrupted, e.g. ctrl+c, or the end of the job cannot
-        # be confirmed. Leave the entrypoint running, for the caller to
-        # terminate it through microvm_stop or microvm_wait, and let it clean
-        # up.
-        debug "Entrypoint of sandbox '${KRUMIRU_NAME}' still running, or in an unknown state ($_state)"
-        if [ "$_status" = 0 ]; then _status=1; fi
-      else
-        # The job has ended, or the sandbox was stopped, and the job is gone.
-        _code=$(_msb_job "$KRUMIRU_NAME" "$_job" exit_code || true)
-        # return only takes 0-255: larger codes could wrap to a success.
-        if glob_match "$_code" '' '*[!0-9]*' || ! [ "$_code" -le 255 ] 2>/dev/null; then
-          _status=1
-        else
-          _status=$_code
-        fi
-        # The sandbox idles once the entrypoint has ended. Stop it, so that it
-        # ends as with msb run. Nothing runs in it anymore: there is no need to
-        # wait. It might also already be stopped or removed.
-        if ! msb stop -f "$KRUMIRU_NAME" >/dev/null 2>&1; then
-          debug "Sandbox '${KRUMIRU_NAME}' already stopped"
-        fi
-      fi
-      return "$_status"
+      _msb_run "$@"
       ;;
     podman*)
       set -- \
