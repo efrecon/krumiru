@@ -330,6 +330,8 @@ while true; do
     timer_start "$RUNNER_TERMINATE" "$RUNNER_ID" vm_expire "$RUNNER_ID"
   fi
 
+  # Run the runner until its microVM ends, cancel its lifetime timer, and remove
+  # the microVM.
   vm_run "${RUNNER_ID}"
   timer_cancel
   vm_delete "${RUNNER_ID}"
@@ -337,6 +339,8 @@ while true; do
   last_id=$RUNNER_ID
   RUNNER_ID=
 
+  # Stop the loop when the entrypoint left a .brk file holding the secret, e.g.
+  # after a termination signal in the microVM.
   if [ -n "$RUNNER_ENVIRONMENT" ]; then
     brkfile="${RUNNER_ENVIRONMENT}/${last_id}.brk"
     # Remove a lifetime request the runner ended before handling.
