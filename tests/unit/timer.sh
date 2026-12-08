@@ -47,9 +47,25 @@ wait_for_file() {
   done
 }
 
+# Record the delay of 61 seconds, only used here, then wait for
+# $TEST_TMP/release instead: the timer cannot fire before the test releases it.
+# Other delays are real.
+sleep() {
+  if [ "$1" = 61 ]; then
+    printf %s\\n "$1" > "$TEST_TMP/delay.tmp"
+    mv -f "$TEST_TMP/delay.tmp" "$TEST_TMP/delay"
+    until [ -f "$TEST_TMP/release" ]; do command sleep 0.05; done
+  else
+    command sleep "$@"
+  fi
+}
+
 test_timer_runs_command_after_delay() {
-  timer_start 0.2 r1 record fired r1 "with  spaces"
+  timer_start 61 r1 record fired r1 "with  spaces"
+  wait_for_file "$TEST_TMP/delay"
+  assert_eq 61 "$(cat "$TEST_TMP/delay")" "requested delay"
   assert_no_file "$TEST_TMP/fired" "not before the delay"
+  touch "$TEST_TMP/release"
   wait_for_file "$TEST_TMP/fired"
   assert_eq "fired r1 with  spaces" "$(cat "$TEST_TMP/fired")"
 }
