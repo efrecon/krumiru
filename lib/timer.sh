@@ -92,7 +92,9 @@ timer_settle() {
     fi
     unset _timer_wait
   fi
-  return "$_timer_status"
+  set -- "$_timer_status"
+  unset _timer_status
+  return "$1"
 }
 
 # Cancel the timer, if any, and remove the directory of marks.

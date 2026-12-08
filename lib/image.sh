@@ -58,78 +58,80 @@ image_resolve() {
 
   # Split the reference into name and tag. The tag is after the last colon of
   # the last path component, other colons separate the port of the registry.
-  _name=$1
-  _tag=latest
+  _ir_name=$1
+  _ir_tag=latest
   if glob_match "${1##*/}" '*:*'; then
-    _tag=${1##*:}
-    _name=${1%:*}
+    _ir_tag=${1##*:}
+    _ir_name=${1%:*}
   fi
 
   # The registry is the first path component, when it looks like a host.
   # Otherwise, this is an image at the Docker Hub.
-  _registry=docker.io
-  _repo=$_name
-  if glob_match "$_name" '*/*' && glob_match "${_name%%/*}" '*.*' '*:*' 'localhost'; then
-    _registry=${_name%%/*}
-    _repo=${_name#*/}
+  _ir_registry=docker.io
+  _ir_repo=$_ir_name
+  if glob_match "$_ir_name" '*/*' && glob_match "${_ir_name%%/*}" '*.*' '*:*' 'localhost'; then
+    _ir_registry=${_ir_name%%/*}
+    _ir_repo=${_ir_name#*/}
   fi
-  if [ "$_registry" = "docker.io" ]; then
-    _registry=registry-1.docker.io
-    if ! glob_match "$_repo" '*/*'; then
-      _repo=library/$_repo
+  if [ "$_ir_registry" = "docker.io" ]; then
+    _ir_registry=registry-1.docker.io
+    if ! glob_match "$_ir_repo" '*/*'; then
+      _ir_repo=library/$_ir_repo
     fi
   fi
 
   # HEAD the manifest of the tag. Accept multi-platform indices first, so the
   # digest is the same for all platforms and the runtime picks its own.
-  _url="https://${_registry}/v2/${_repo}/manifests/${_tag}"
-  _accept="application/vnd.oci.image.index.v1+json"
-  _accept="${_accept},application/vnd.docker.distribution.manifest.list.v2+json"
-  _accept="${_accept},application/vnd.oci.image.manifest.v1+json"
-  _accept="${_accept},application/vnd.docker.distribution.manifest.v2+json"
-  debug "Resolving digest of $1 at $_url"
+  _ir_url="https://${_ir_registry}/v2/${_ir_repo}/manifests/${_ir_tag}"
+  _ir_accept="application/vnd.oci.image.index.v1+json"
+  _ir_accept="${_ir_accept},application/vnd.docker.distribution.manifest.list.v2+json"
+  _ir_accept="${_ir_accept},application/vnd.oci.image.manifest.v1+json"
+  _ir_accept="${_ir_accept},application/vnd.docker.distribution.manifest.v2+json"
+  debug "Resolving digest of $1 at $_ir_url"
   # Bound all requests, so an unresponsive registry cannot block runners.
   # Timeouts are failures, and lead to using the tag as is.
-  _timeouts="--connect-timeout $((KRUMIRU_RESOLVE_TIMEOUT < 10 ? KRUMIRU_RESOLVE_TIMEOUT : 10)) --max-time $KRUMIRU_RESOLVE_TIMEOUT"
+  _ir_timeouts="--connect-timeout $((KRUMIRU_RESOLVE_TIMEOUT < 10 ? KRUMIRU_RESOLVE_TIMEOUT : 10)) --max-time $KRUMIRU_RESOLVE_TIMEOUT"
   # shellcheck disable=SC2086 # Split timeout options on purpose
-  _headers=$(curl -sSI $_timeouts -H "Accept: $_accept" "$_url" 2>/dev/null) || _headers=""
+  _ir_headers=$(curl -sSI $_ir_timeouts -H "Accept: $_ir_accept" "$_ir_url" 2>/dev/null) || _ir_headers=""
 
   # Most registries require a (anonymous) token, even for public images. Get one
   # from the realm and service advertised in the 401 answer, and try again.
-  if [ "$(_image_http_status "$_headers")" = "401" ]; then
-    _auth=$(_image_http_header "$_headers" "www-authenticate")
-    _realm=$(printf %s\\n "$_auth" | sed -n 's/.*realm="\([^"]*\)".*/\1/p')
-    _service=$(printf %s\\n "$_auth" | sed -n 's/.*service="\([^"]*\)".*/\1/p')
-    _scope=$(printf %s\\n "$_auth" | sed -n 's/.*scope="\([^"]*\)".*/\1/p')
-    [ -z "$_scope" ] && _scope="repository:${_repo}:pull"
-    _token=
-    if [ -n "$_realm" ]; then
+  if [ "$(_image_http_status "$_ir_headers")" = "401" ]; then
+    _ir_auth=$(_image_http_header "$_ir_headers" "www-authenticate")
+    _ir_realm=$(printf %s\\n "$_ir_auth" | sed -n 's/.*realm="\([^"]*\)".*/\1/p')
+    _ir_service=$(printf %s\\n "$_ir_auth" | sed -n 's/.*service="\([^"]*\)".*/\1/p')
+    _ir_scope=$(printf %s\\n "$_ir_auth" | sed -n 's/.*scope="\([^"]*\)".*/\1/p')
+    [ -z "$_ir_scope" ] && _ir_scope="repository:${_ir_repo}:pull"
+    _ir_token=
+    if [ -n "$_ir_realm" ]; then
       # shellcheck disable=SC2086 # Split timeout options on purpose
-      _json=$(curl -fsS $_timeouts "${_realm}?service=${_service}&scope=${_scope}" 2>/dev/null) || _json=""
+      _ir_json=$(curl -fsS $_ir_timeouts "${_ir_realm}?service=${_ir_service}&scope=${_ir_scope}" 2>/dev/null) || _ir_json=""
       # The token is in token, or in access_token (OAuth2 name) only.
-      for _field in token access_token; do
-        _token=$(printf %s\\n "$_json" | sed -n "s/.*\"${_field}\"[[:space:]]*:[[:space:]]*\"\\([^\"]*\\)\".*/\\1/p")
-        [ -n "$_token" ] && break
+      for _ir_field in token access_token; do
+        _ir_token=$(printf %s\\n "$_ir_json" | sed -n "s/.*\"${_ir_field}\"[[:space:]]*:[[:space:]]*\"\\([^\"]*\\)\".*/\\1/p")
+        [ -n "$_ir_token" ] && break
       done
     fi
-    if [ -n "$_token" ]; then
+    if [ -n "$_ir_token" ]; then
       # shellcheck disable=SC2086 # Split timeout options on purpose
-      _headers=$(curl -sSI $_timeouts \
-                  -H "Accept: $_accept" \
-                  -H "Authorization: Bearer $_token" \
-                  "$_url" 2>/dev/null) || _headers=""
+      _ir_headers=$(curl -sSI $_ir_timeouts \
+                  -H "Accept: $_ir_accept" \
+                  -H "Authorization: Bearer $_ir_token" \
+                  "$_ir_url" 2>/dev/null) || _ir_headers=""
     fi
   fi
 
-  _status=$(_image_http_status "$_headers")
-  _digest=$(_image_http_header "$_headers" "docker-content-digest")
-  if glob_match "$_status:$_digest" '200:sha256:*'; then
-    debug "$1 resolves to $_digest"
-    printf '%s@%s\n' "$_name" "$_digest"
+  _ir_status=$(_image_http_status "$_ir_headers")
+  _ir_digest=$(_image_http_header "$_ir_headers" "docker-content-digest")
+  if glob_match "$_ir_status:$_ir_digest" '200:sha256:*'; then
+    debug "$1 resolves to $_ir_digest"
+    printf '%s@%s\n' "$_ir_name" "$_ir_digest"
   else
-    warn "Cannot resolve digest of $1 (HTTP status: '${_status:-none}'), using it as is"
+    warn "Cannot resolve digest of $1 (HTTP status: '${_ir_status:-none}'), using it as is"
     printf %s\\n "$1"
   fi
+  unset _ir_name _ir_tag _ir_registry _ir_repo _ir_url _ir_accept _ir_timeouts _ir_headers \
+    _ir_auth _ir_realm _ir_service _ir_scope _ir_token _ir_json _ir_field _ir_status _ir_digest
 }
 
 # Remove old images of the repository of the digest-pinned reference passed as

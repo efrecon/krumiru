@@ -120,6 +120,14 @@ test_timer_settle_without_init_keeps_status() {
   assert_eq 143 "$status"
 }
 
+test_timer_settle_cleans_up() {
+  timer_init
+  timer_mark r1
+  timer_settle r1 143 || fail "error of a stopped runner should be ignored"
+  assert_eq "" "$(set | grep '^_timer_' || true)" "variables of timer_settle"
+  timer_cleanup
+}
+
 test_timer_settle_without_mark_keeps_status() {
   timer_init
   timer_settle r1 0 || fail "status 0 should be kept"

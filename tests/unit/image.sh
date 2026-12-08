@@ -58,6 +58,14 @@ test_resolve_with_anonymous_token() {
     "all requests are bounded"
 }
 
+test_resolve_cleans_up() {
+  use_fake_curl
+  FAKE_CURL_MODE=auth
+  export FAKE_CURL_MODE
+  image_resolve ghcr.io/o/i:latest > "$TEST_TMP/ref"
+  assert_eq "" "$(set | grep '^_ir_' || true)" "variables of image_resolve"
+}
+
 test_resolve_falls_back_on_errors() {
   use_fake_curl
   for FAKE_CURL_MODE in 404 fail hang; do
