@@ -36,7 +36,7 @@ vm_run() {
     # By name, as values can span several lines of the output of set.
     for _vr_var in $(env_names RUNNER_); do
       if ! glob_match "$_vr_var" \
-          '*ROOTDIR*' '*ENVIRONMENT*' '*IMAGE*' '*MEMORY*' '*CPUS*' '*DNS*' '*MOUNT*' '*DIR*' '*PREFIX*'; then
+          '*ROOTDIR*' '*ENVIRONMENT*' '*IMAGE*' '*MEMORY*' '*CPUS*' '*DNS*' '*MOUNT*' '*DIR*' '*PREFIX*' '*LOOP_ID*'; then
         env_assign "$_vr_var" >> "${RUNNER_ENVIRONMENT}/${_vr_id}.env"
       fi
     done
