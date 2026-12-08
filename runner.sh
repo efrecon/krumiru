@@ -255,11 +255,15 @@ fi
 
 
 cleanup() {
+  # Reset the EXIT trap to avoid recursive calls during cleanup
   trap '' EXIT
   timer_cancel
 
+  # If there is a VM, terminate and delete it.
   if [ -n "${RUNNER_ID:-}" ]; then
+    # Terminate the VM gracefully, giving it a chance to stop on its own.
     vm_terminate "$RUNNER_ID"
+
     # The microVM runs in the background, see vm_run. Now that it has been
     # terminated, wait for that process to end, at most 30 seconds, so it
     # does not outlive this script, e.g. printing after it has exited.
@@ -269,6 +273,8 @@ cleanup() {
       wait "$KRUMIRU_VM_PID" 2>/dev/null || true
       kill_background "$_watchdog"
     fi
+
+    # Ensure the microVM has been deleted before continuing.
     vm_delete "$RUNNER_ID"
   fi
 
@@ -276,14 +282,16 @@ cleanup() {
   microvm_cleanup
 }
 
+# Arrange to clean up the runner and its microVM on script exit.
 trap cleanup EXIT
-# Exit on signals, so the EXIT trap runs: dash does not run it when killed by a
-# signal that is not trapped, e.g. TERM from the orchestrator.
+
+# Exit on signals, so the EXIT trap runs.
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
 # With a lifetime, create the directory where the timer marks the runners it
-# stops, see timer_settle. Create it after setting the EXIT trap, which removes it.
+# stops, see timer_settle. Create it after setting the EXIT trap, since the
+# trap removes it.
 if [ -n "$RUNNER_TERMINATE" ]; then
   timer_init
 fi
@@ -340,6 +348,7 @@ while true; do
   vm_run "${RUNNER_ID}"
   timer_cancel
   vm_delete "${RUNNER_ID}"
+
   # Remember the ID for the break file check below.
   last_id=$RUNNER_ID
   RUNNER_ID=
@@ -362,7 +371,7 @@ while true; do
     fi
   fi
 
-  # After the break file check, so it is consumed for the last runner too.
+  # Continue iterating until the maximum number of iterations is reached.
   if [ "$RUNNER_REPEAT" -gt 0 ]; then
     iteration=$((iteration+1))
     if [ "$iteration" -ge "$RUNNER_REPEAT" ]; then
