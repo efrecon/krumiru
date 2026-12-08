@@ -193,6 +193,22 @@ test_running_and_waitpid() {
   [ $(( $(date +%s) - start )) -ge 1 ] || fail "waitpid returned before the process ended"
 }
 
+# waitpid must outlive dash's limit of 1000 recursion levels: a process reported
+# running for 1500 checks, without sleeping between them.
+test_waitpid_long() {
+  # shellcheck disable=SC2329 # Called indirectly, through waitpid()
+  sleep() { :; }
+  # shellcheck disable=SC2329 # Called indirectly, through waitpid()
+  running() {
+    _n=$(( $(cat "$TEST_TMP/count") + 1 ))
+    printf %s\\n "$_n" > "$TEST_TMP/count"
+    if [ "$_n" -le 1500 ]; then printf %s\\n "$1"; fi
+  }
+  echo 0 > "$TEST_TMP/count"
+  waitpid 12345
+  assert_eq 1501 "$(cat "$TEST_TMP/count")"
+}
+
 # Force the kill -0 fallback (busybox ps), by shadowing ps with a function that
 # rejects -p, as busybox does.
 test_running_without_ps_p() {
