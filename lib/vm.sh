@@ -74,6 +74,7 @@ vm_run() {
   # Create the VM used for orchestration. Add -v (volumes) options for all
   # necessary mappings, i.e. inheritance of "live" code, environment isolation
   # and all requested mount points.
+  # shellcheck disable=SC2153 # set by runner.sh, see above
   set -- \
     -c "$RUNNER_CPUS" \
     -m "$RUNNER_MEMORY" \

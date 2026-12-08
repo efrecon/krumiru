@@ -210,6 +210,7 @@ fi
 
 # Name of the root directory in the VM where to map environment and
 # synchronisation files.
+# shellcheck disable=SC2034 # read by lib/vm.sh
 RUNNER_VM_ENVDIR="_environment"
 
 [ -z "$RUNNER_PAT" ] && error "You need to specify a PAT to acquire the runner token with"
@@ -227,6 +228,7 @@ fi
 
 # Decide which runner.sh implementation (this is the "entrypoint" of the
 # microVM) to use: the one from the mount point, or the built-in one.
+# shellcheck disable=SC2034 # read by lib/vm.sh
 if [ -z "$RUNNER_DIR" ]; then
   RUNNER_ENTRYPOINT=/opt/krumiru/bin/entrypoint.sh
 else

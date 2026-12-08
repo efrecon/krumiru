@@ -3,6 +3,8 @@
 # Unit tests for lib/vm.sh, the microVM of a runner, against the fake podman in
 # tests/fixtures/bin. Sourced by tests/run.sh.
 
+# shellcheck disable=SC2034 # the RUNNER_* variables are read by lib/vm.sh
+
 # Shell sanity. Stop on errors and undefined variables.
 set -eu
 # shellcheck disable=SC3040 # now part of POSIX, but not everywhere yet!
@@ -15,20 +17,18 @@ done
 
 # The settings of runner.sh that the module reads, see lib/vm.sh. No isolation
 # environment: tests that need one set RUNNER_ENVIRONMENT.
-# shellcheck disable=SC2034 # read by lib/vm.sh
 setup_runner() {
-  RUNNER_GITHUB=github.com RUNNER_GROUP=default RUNNER_LOG=2 RUNNER_LABELS=
+  RUNNER_GITHUB=github.com RUNNER_GROUP=default RUNNER_LOG=2 RUNNER_LABELS=''
   RUNNER_PRINCIPAL=o/r RUNNER_SCOPE=repo RUNNER_SECRET=s3cr3t RUNNER_PAT=pat
-  RUNNER_USER=runner RUNNER_POOL= RUNNER_EPHEMERAL=1 RUNNER_VERBOSE=0
+  RUNNER_USER=runner RUNNER_POOL='' RUNNER_EPHEMERAL=1 RUNNER_VERBOSE=0
   RUNNER_IMAGE=ghcr.io/o/i:main RUNNER_IMAGE_RUN=ghcr.io/o/i@sha256:d1
   RUNNER_CPUS=2 RUNNER_MEMORY=2048 RUNNER_DNS=1.1.1.1 RUNNER_PREFIX=krumiru
-  RUNNER_ENTRYPOINT=/opt/krumiru/bin/entrypoint.sh RUNNER_DIR= RUNNER_ROOTDIR=/src
-  RUNNER_MOUNT= RUNNER_ENVIRONMENT= RUNNER_VM_ENVDIR=_environment RUNNER_TERMINATE=
+  RUNNER_ENTRYPOINT=/opt/krumiru/bin/entrypoint.sh RUNNER_DIR='' RUNNER_ROOTDIR=/src
+  RUNNER_MOUNT='' RUNNER_ENVIRONMENT='' RUNNER_VM_ENVDIR=_environment RUNNER_TERMINATE=''
   microvm_runtime podman
 }
 
 # Create the isolation environment, at $TEST_TMP/env.
-# shellcheck disable=SC2034 # read by lib/vm.sh
 use_environment() {
   RUNNER_ENVIRONMENT=$TEST_TMP/env
   mkdir -p "$RUNNER_ENVIRONMENT"
