@@ -114,6 +114,7 @@ install_base() {
               libpq-devel \
               pkg-config \
               podman \
+              catatonit \
               buildah \
               skopeo
       ;;
@@ -148,6 +149,7 @@ install_base() {
               libpq-dev \
               pkg-config \
               podman \
+              catatonit \
               buildah \
               skopeo
       ;;
