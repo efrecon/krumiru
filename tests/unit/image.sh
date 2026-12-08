@@ -134,8 +134,10 @@ test_prune_disabled_or_not_applicable() {
   image_prune ghcr.io/o/i:latest 1
   assert_eq 6 "$(count_lines "$TEST_TMP/msb.images")" "nothing removed"
   microvm_runtime podman
+  : > "$TEST_TMP/msb.log"
   image_prune ghcr.io/o/i@sha256:d4 1
   assert_not_contains "$TEST_TMP/podman.log" "image"
+  assert_not_contains "$TEST_TMP/msb.log" "image" "msb not used with podman"
 }
 
 # A partial list could hold old images only, and remove the ones to keep.
