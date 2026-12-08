@@ -25,7 +25,7 @@ setup_runner() {
   RUNNER_CPUS=2 RUNNER_MEMORY=2048 RUNNER_DNS=1.1.1.1 RUNNER_PREFIX=krumiru
   RUNNER_ENTRYPOINT=/opt/krumiru/bin/entrypoint.sh RUNNER_DIR='' RUNNER_ROOTDIR=/src
   RUNNER_MOUNT='' RUNNER_ENVIRONMENT='' RUNNER_VM_ENVDIR=_environment RUNNER_TERMINATE=''
-  RUNNER_LOOP_ID=0
+  RUNNER_LOOP_ID=0 RUNNER_KEEP=2 RUNNER_REFRESH=3600 RUNNER_REPEAT=-1 RUNNER_RUNTIME=''
   microvm_runtime podman
 }
 
@@ -66,8 +66,9 @@ test_vm_run_writes_environment() {
   assert_not_contains "$TEST_TMP/args" "s3cr3t" "secrets only in the env file"
   assert_contains "$TEST_TMP/env.copy" "RUNNER_PAT="
   assert_contains "$TEST_TMP/env.copy" "RUNNER_SECRET="
-  for excluded in ROOTDIR ENVIRONMENT IMAGE MEMORY CPUS DNS MOUNT DIR PREFIX LOOP_ID; do
-    assert_not_contains "$TEST_TMP/env.copy" "RUNNER_$excluded" "RUNNER_$excluded excluded"
+  for excluded in CPUS DIR DNS ENTRYPOINT ENVIRONMENT IMAGE IMAGE_RUN KEEP LOOP_ID MEMORY MOUNT PREFIX \
+      REFRESH REPEAT ROOTDIR RUNTIME TERMINATE VM_ENVDIR; do
+    assert_not_contains "$TEST_TMP/env.copy" "RUNNER_$excluded=" "RUNNER_$excluded excluded"
   done
 }
 

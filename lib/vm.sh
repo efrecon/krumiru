@@ -33,10 +33,13 @@ vm_run() {
     # Create an env file with most of the RUNNER_ variables. This works because
     # the `runner.sh` script that will be called uses the same set of variables.
     verbose "Creating isolation environment ${RUNNER_ENVIRONMENT}/${_vr_id}.env"
-    # By name, as values can span several lines of the output of set.
+    # By name, as values can span several lines of the output of set. Skip the
+    # settings of the host, which the entrypoint never reads or sets itself.
     for _vr_var in $(env_names RUNNER_); do
       if ! glob_match "$_vr_var" \
-          '*ROOTDIR*' '*ENVIRONMENT*' '*IMAGE*' '*MEMORY*' '*CPUS*' '*DNS*' '*MOUNT*' '*DIR*' '*PREFIX*' '*LOOP_ID*'; then
+          '*_CPUS' '*_DIR' '*_DNS' '*_ENTRYPOINT' '*_ENVIRONMENT' '*_IMAGE' '*_IMAGE_RUN' \
+          '*_KEEP' '*_LOOP_ID' '*_MEMORY' '*_MOUNT' '*_PREFIX' '*_REFRESH' '*_REPEAT' \
+          '*_ROOTDIR' '*_RUNTIME' '*_TERMINATE' '*_VM_ENVDIR'; then
         env_assign "$_vr_var" >> "${RUNNER_ENVIRONMENT}/${_vr_id}.env"
       fi
     done
