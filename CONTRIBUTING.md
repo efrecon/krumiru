@@ -79,6 +79,8 @@ or `tests/run.sh tests/smoke/runner.sh` for a single file.
   These tests need `jq`, as `token.sh` does, and pass without running when it is not installed.
   `tests/unit/docker.sh` tests the docker CLI wrapper of the images, `docker/base/docker.sh`,
   against a fake client in `tests/fixtures/docker`.
+  `tests/unit/base.sh` tests the installer of the images, `docker/base/base.sh`:
+  it extracts and runs only `install_base`, against package managers that print their arguments.
   `tests/unit/workflows.sh` tests the helpers of the workflows, in `.github/workflows/helpers`:
   `version.sh` against a fake github.com in `tests/fixtures/github`,
   `build.sh` against a fake registry in `tests/fixtures/registry`, `release.sh` and `tap.sh`.
