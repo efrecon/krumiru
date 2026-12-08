@@ -47,20 +47,30 @@ wait_for_file() {
   done
 }
 
-# Record the delay of 61 seconds, only used here, then wait for
-# $TEST_TMP/release instead: the timer cannot fire before the test releases it.
-# Other delays are real.
-sleep() {
-  if [ "$1" = 61 ]; then
-    printf %s\\n "$1" > "$TEST_TMP/delay.tmp"
-    mv -f "$TEST_TMP/delay.tmp" "$TEST_TMP/delay"
-    until [ -f "$TEST_TMP/release" ]; do command sleep 0.05; done
-  else
-    command sleep "$@"
-  fi
+# Put a sleep first in the PATH: it records a delay of 61 seconds, only used
+# here, then waits for $TEST_TMP/release instead, so the timer cannot fire before
+# the test releases it. Other delays are real. Not a function: the timer must
+# run sleep as it does outside the tests.
+use_held_sleep() {
+  SLEEP_REAL=$(command -v sleep)
+  export SLEEP_REAL
+  mkdir -p "$TEST_TMP/bin"
+  cat > "$TEST_TMP/bin/sleep" <<'EOS'
+#!/bin/sh
+if [ "$1" = 61 ]; then
+  printf '%s\n' "$1" > "$TEST_TMP/delay.tmp"
+  mv -f "$TEST_TMP/delay.tmp" "$TEST_TMP/delay"
+  until [ -f "$TEST_TMP/release" ]; do "$SLEEP_REAL" 0.05; done
+else
+  exec "$SLEEP_REAL" "$@"
+fi
+EOS
+  chmod +x "$TEST_TMP/bin/sleep"
+  PATH="$TEST_TMP/bin:$PATH"
 }
 
 test_timer_runs_command_after_delay() {
+  use_held_sleep
   timer_start 61 r1 record fired r1 "with  spaces"
   wait_for_file "$TEST_TMP/delay"
   assert_eq 61 "$(cat "$TEST_TMP/delay")" "requested delay"
