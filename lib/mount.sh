@@ -38,7 +38,7 @@ _mount_opts() {
 # e.g. for extended attributes: a disk image when SRC is a path (/, ./ or ../),
 # a named disk volume when SRC is a bare name, and a disk private to the sandbox
 # when SRC is empty.
-_mount_msb_volume() {
+mount_msb_volume() {
   _mmv_src=${1%%:*}
   _mmv_rest=${1#*:}
   _mmv_dst=${_mmv_rest%%:*}
@@ -112,7 +112,7 @@ mount_check() {
 # Print the mount specification passed as an argument, SRC:DEST[:OPTIONS],
 # without the options of disk-backed mounts, for runtimes that only mount
 # directories. Fail on disk images, which have no directory equivalent.
-_mount_dir_volume() {
+mount_dir_volume() {
   _mdv_src=${1%%:*}
   _mdv_rest=${1#*:}
   _mdv_dst=${_mdv_rest%%:*}

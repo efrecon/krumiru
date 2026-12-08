@@ -1,7 +1,7 @@
 #!/bin/sh
 
 # This implements an API to manage microVMs using msb (microsandbox), krunvm
-# and podman.
+# and podman. microvm_run with -v mounts also needs mount.sh.
 
 # Shell sanity. Stop on errors and undefined variables.
 set -eu
@@ -217,7 +217,7 @@ _msb_create() {
   if [ -n "$KRUMIRU_VOLS" ]; then
     while IFS= read -r mount || [ -n "$mount" ]; do
       if [ -n "$mount" ]; then
-        _mc_vol=$(_mount_msb_volume "$mount") || { unset _mc_vol; return 1; }
+        _mc_vol=$(mount_msb_volume "$mount") || { unset _mc_vol; return 1; }
         set -- "$@" "${_mc_vol%% *}" "${_mc_vol#* }"
       fi
     done <<EOF
@@ -243,7 +243,7 @@ _krunvm_create() {
   if [ -n "$KRUMIRU_VOLS" ]; then
     while IFS= read -r mount || [ -n "$mount" ]; do
       if [ -n "$mount" ]; then
-        _kc_vol=$(_mount_dir_volume "$mount") || { unset _kc_vol; return 1; }
+        _kc_vol=$(mount_dir_volume "$mount") || { unset _kc_vol; return 1; }
         if glob_match "$_kc_vol" ':*'; then
           error "Mount of '%s' has no source, krunvm needs a host directory" "${_kc_vol#:}"
         fi
@@ -337,7 +337,7 @@ _podman_run() {
   if [ -n "$KRUMIRU_VOLS" ]; then
     while IFS= read -r _pr_mount || [ -n "$_pr_mount" ]; do
       if [ -n "$_pr_mount" ]; then
-        _pr_vol=$(_mount_dir_volume "$_pr_mount") || { unset _pr_mount _pr_vol _pr_dst _pr_opts; return 1; }
+        _pr_vol=$(mount_dir_volume "$_pr_mount") || { unset _pr_mount _pr_vol _pr_dst _pr_opts; return 1; }
         if glob_match "$_pr_vol" ':*'; then
           # No source: an anonymous volume, which needs no relabelling. podman
           # would read DEST:OPTIONS as SRC:DEST: pass ro through --mount
