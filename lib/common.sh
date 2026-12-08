@@ -211,17 +211,19 @@ running() {
   fi
 }
 
+# Wait for all the pids passed as arguments to end. Loop rather than recurse:
+# dash limits function recursion to 1000 levels, i.e. 1000 seconds here.
 waitpid() {
-  # Construct the list of those pids that are still running
   _running=$(running "$@")
 
-  # If not empty, sleep and try again with the list of running pids (so we avoid
-  # having the same PID that would reappear -- very unlikely)
-  if [ -n "$_running" ]; then
+  # Only check the pids still running, so an ended PID that gets reused by an
+  # unrelated process is not waited for.
+  while [ -n "$_running" ]; do
     sleep 1
     # shellcheck disable=SC2086 # We want to expand the list of pids
-    waitpid $_running
-  fi
+    _running=$(running $_running)
+  done
+  unset _running
 }
 
 # Kill the background process which PID is passed as an argument, and all its
