@@ -202,10 +202,13 @@ shift $((OPTIND-1))
 # Pass logging configuration and level to imported scripts
 # shellcheck disable=SC2034 # Used in sourced scripts
 KRUMIRU_LOG=$RUNNER_LOG KRUMIRU_VERBOSE=$RUNNER_VERBOSE
-loop=${1:-"0"}
-if [ -n "${loop:-}" ]; then
+
+# Identifier of the runner loop, the first argument, e.g. large-1 from the
+# orchestrator. It starts the identifiers of the runners, and tags the logs.
+RUNNER_LOOP_ID=${1:-"0"}
+if [ -n "${RUNNER_LOOP_ID:-}" ]; then
   KRUMIRU_BIN=$(basename "$0")
-  KRUMIRU_BIN="${KRUMIRU_BIN%.sh}-$loop"
+  KRUMIRU_BIN="${KRUMIRU_BIN%.sh}-$RUNNER_LOOP_ID"
 fi
 
 # Name of the root directory in the VM where to map environment and
@@ -321,7 +324,7 @@ while true; do
     pruned=$RUNNER_IMAGE_RUN
   fi
 
-  RUNNER_ID="${loop}-$(random_string)"
+  RUNNER_ID="${RUNNER_LOOP_ID}-$(random_string)"
 
   # Terminate the runner in xx seconds, the loop then starts a new one. This
   # keeps runners waiting for jobs "warm" and actualised (as per the pull
