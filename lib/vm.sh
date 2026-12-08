@@ -171,7 +171,7 @@ vm_expire() {
     vm_request "${RUNNER_ENVIRONMENT}/${1}.xpr"
   else
     verbose "Runner $1 has run for $RUNNER_TERMINATE seconds, terminating it"
-    timer_mark "$1"
+    timer_mark "$1" || warn "Cannot mark runner $1 as stopped at the end of its lifetime"
     vm_terminate "$1"
   fi
 }

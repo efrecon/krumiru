@@ -50,8 +50,9 @@ timer_start() {
 
 # Mark the runner which identifier is passed as an argument as being stopped by
 # the timer, see timer_settle. Called by the command of the timer, before it
-# stops the runner.
+# stops the runner. Fail without a directory of marks, see timer_init.
 timer_mark() {
+  [ -n "$KRUMIRU_TIMER_DIR" ] || return 1
   true > "${KRUMIRU_TIMER_DIR}/$1"
 }
 

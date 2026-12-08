@@ -140,6 +140,12 @@ test_vm_expire_marks_and_stops_without_environment() {
   timer_cleanup
 }
 
+test_vm_expire_stops_without_timer_init() {
+  setup_runner
+  vm_expire r1 2>/dev/null
+  assert_contains "$TEST_TMP/podman.stopped" "krumiru-r1"
+}
+
 test_vm_delete_removes_environment_and_microvm() {
   setup_runner
   use_environment

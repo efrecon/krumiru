@@ -107,6 +107,12 @@ test_timer_cancel_without_timer() {
   assert_succeeds timer_cancel
 }
 
+test_timer_mark_without_init_fails() {
+  status=0
+  timer_mark r1 || status=$?
+  assert_eq 1 "$status"
+}
+
 test_timer_settle_without_init_keeps_status() {
   timer_settle r1 0 || fail "status 0 should be kept"
   status=0
