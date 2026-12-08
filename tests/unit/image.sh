@@ -63,7 +63,7 @@ test_resolve_cleans_up() {
   FAKE_CURL_MODE=auth
   export FAKE_CURL_MODE
   image_resolve ghcr.io/o/i:latest > "$TEST_TMP/ref"
-  assert_eq "" "$(set | grep '^_ir_' || true)" "variables of image_resolve"
+  assert_eq "" "$(set | grep '^_ir_[a-z_]*=' || true)" "variables of image_resolve"
 }
 
 test_resolve_falls_back_on_errors() {
