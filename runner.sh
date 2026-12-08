@@ -277,8 +277,8 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-# Where the lifetime timers mark the runners they stop, see timer_settle.
-# Created once the EXIT trap removes it.
+# With a lifetime, create the directory where the timer marks the runners it
+# stops, see timer_settle. Create it after setting the EXIT trap, which removes it.
 if [ -n "$RUNNER_TERMINATE" ]; then
   timer_init
 fi
