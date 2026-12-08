@@ -220,7 +220,8 @@ check_number "$RUNNER_KEEP" "Number of images to keep"
 if [ -n "$RUNNER_TERMINATE" ]; then
   check_positive_number "$RUNNER_TERMINATE" "Runner lifetime (in seconds)"
 fi
-if glob_match "$RUNNER_POOL" '*[!a-z0-9]*'; then
+# Letters spelled out: ranges such as a-z follow the locale, and match uppercase in some, e.g. on macOS.
+if glob_match "$RUNNER_POOL" '*[!abcdefghijklmnopqrstuvwxyz0123456789]*'; then
   error "Invalid pool name '%s', only lowercase letters and digits are allowed" "$RUNNER_POOL"
 fi
 

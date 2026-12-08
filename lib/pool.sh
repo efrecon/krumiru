@@ -110,7 +110,8 @@ pool_plan() {
       _pool_name=
     else
       _pool_name=$(pool_name "$_pool_pool")
-      if glob_match "$_pool_name" '' '*[!a-z0-9]*'; then
+      # Letters spelled out: ranges such as a-z follow the locale, and match uppercase in some, e.g. on macOS.
+      if glob_match "$_pool_name" '' '*[!abcdefghijklmnopqrstuvwxyz0123456789]*'; then
         error "Invalid pool name '%s', only lowercase letters and digits are allowed" "$_pool_name"
       fi
       if glob_match "$_pool_seen" "* $_pool_name *"; then
