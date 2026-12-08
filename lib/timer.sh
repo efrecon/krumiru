@@ -36,13 +36,13 @@ _timer_run() {
   "$@"
 }
 
-# Run the command passed as the third and next arguments after the number of
-# seconds passed as the first, in the background, for the runner which
-# identifier is passed as the second. Cancel any previous timer first.
+# Run the command passed as the second and next arguments after the number of
+# seconds passed as the first, in the background. Cancel any previous timer
+# first.
 timer_start() {
   timer_cancel
   _timer_delay=$1
-  shift 2
+  shift
   _timer_run "$_timer_delay" "$@" &
   KRUMIRU_TIMER_PID=$!
   unset _timer_delay

@@ -340,7 +340,7 @@ while true; do
   # of the runner is known, and cancel it when the runner ends before.
   if [ -n "$RUNNER_TERMINATE" ]; then
     verbose "Terminating runner in $RUNNER_TERMINATE seconds"
-    timer_start "$RUNNER_TERMINATE" "$RUNNER_ID" vm_expire "$RUNNER_ID"
+    timer_start "$RUNNER_TERMINATE" vm_expire "$RUNNER_ID"
   fi
 
   # Run the runner until its microVM ends, cancel its lifetime timer, and remove

@@ -71,7 +71,7 @@ EOS
 
 test_timer_runs_command_after_delay() {
   use_held_sleep
-  timer_start 61 r1 record fired r1 "with  spaces"
+  timer_start 61 record fired r1 "with  spaces"
   wait_for_file "$TEST_TMP/delay"
   assert_eq 61 "$(cat "$TEST_TMP/delay")" "requested delay"
   assert_no_file "$TEST_TMP/fired" "not before the delay"
@@ -84,7 +84,7 @@ test_timer_runs_command_after_delay() {
 # A cancelled timer neither runs its command, nor leaves its sleep behind. 63 is
 # only used here.
 test_timer_cancel_before_delay() {
-  timer_start 63 r1 record fired
+  timer_start 63 record fired
   timer_cancel
   sleep 0.2
   assert_eq 0 "$(count_processes 'sleep 63')" "sleep of the cancelled timer"
@@ -94,8 +94,8 @@ test_timer_cancel_before_delay() {
 
 # Starting a timer cancels the previous one. 64 is only used here.
 test_timer_start_replaces_previous_timer() {
-  timer_start 64 r1 record first
-  timer_start 0.2 r2 record second
+  timer_start 64 record first
+  timer_start 0.2 record second
   sleep 0.2
   assert_eq 0 "$(count_processes 'sleep 64')" "sleep of the previous timer"
   wait "$KRUMIRU_TIMER_PID" || fail "timer failed"
@@ -132,7 +132,7 @@ test_timer_settle_without_mark_keeps_status() {
 # The error of a microVM stopped by a timer that succeeded is ignored, once.
 test_timer_settle_ignores_error_of_stopped_runner() {
   timer_init
-  timer_start 0 r1 mark_and_exit r1 0
+  timer_start 0 mark_and_exit r1 0
   wait_for_file "$KRUMIRU_TIMER_DIR/r1"
   timer_settle r1 143 || fail "error of a stopped runner should be ignored"
   assert_no_file "$KRUMIRU_TIMER_DIR/r1" "mark consumed"
@@ -147,14 +147,14 @@ test_timer_settle_ignores_error_of_stopped_runner() {
 # microVM takes precedence over.
 test_timer_settle_reports_failure_of_timer() {
   timer_init
-  timer_start 0 r1 mark_and_exit r1 125
+  timer_start 0 mark_and_exit r1 125
   wait_for_file "$KRUMIRU_TIMER_DIR/r1"
   status=0
   timer_settle r1 0 2>"$TEST_TMP/err" || status=$?
   assert_eq 125 "$status"
   assert_contains "$TEST_TMP/err" "Could not stop runner r1 at the end of its lifetime, status: 125"
 
-  timer_start 0 r2 mark_and_exit r2 125
+  timer_start 0 mark_and_exit r2 125
   wait_for_file "$KRUMIRU_TIMER_DIR/r2"
   status=0
   timer_settle r2 143 2>/dev/null || status=$?
@@ -165,7 +165,7 @@ test_timer_settle_reports_failure_of_timer() {
 # The timer might still be stopping the runner: settling waits for it.
 test_timer_settle_waits_for_timer() {
   timer_init
-  timer_start 0 r1 mark_and_linger r1
+  timer_start 0 mark_and_linger r1
   wait_for_file "$KRUMIRU_TIMER_DIR/r1"
   timer_settle r1 143 || fail "error of a stopped runner should be ignored"
   assert_eq "stopped r1" "$(cat "$TEST_TMP/fired")" "timer ended before settling"
@@ -177,7 +177,7 @@ test_timer_cleanup_removes_directory_and_timer() {
   timer_init
   dir=$KRUMIRU_TIMER_DIR
   [ -d "$dir" ] || fail "directory not created"
-  timer_start 65 r1 record fired
+  timer_start 65 record fired
   timer_cleanup
   sleep 0.2
   [ ! -e "$dir" ] || fail "directory left behind: $dir"
