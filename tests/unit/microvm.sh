@@ -9,14 +9,9 @@ set -eu
 if set -o | grep -q 'pipefail'; then set -o pipefail; fi
 
 # shellcheck disable=SC1090 # modules are checked on their own
-for module in common microvm; do
+for module in common microvm mount; do
   . "$REPO_ROOTDIR/lib/$module.sh"
 done
-
-# Prepend the fake msb to the PATH
-use_fake_msb() {
-  PATH="$TESTS_ROOTDIR/fixtures/msb:$PATH"
-}
 
 test_runtime_autodetects_msb() {
   use_fake_msb
@@ -113,70 +108,12 @@ test_run_msb_job_state_lagging_behind() {
   assert_contains "$TEST_TMP/msb.log" "stop -f vm" "ended entrypoint, sandbox stopped"
 }
 
-test_msb_volume_drops_selinux_options() {
-  assert_eq "--volume /a:/b" "$(_msb_volume /a:/b)"
-  assert_eq "--volume /a:/b:ro" "$(_msb_volume /a:/b:ro)"
-  assert_eq "--volume /a:/b:rw" "$(_msb_volume /a:/b:Z,rw)"
-  assert_eq "--volume /a:/b:ro" "$(_msb_volume /a:/b:z,ro)"
-  assert_eq "--volume /a:/b" "$(_msb_volume /a:/b:Z)"
-}
-
-test_msb_volume_disk_kinds() {
-  : > "$TEST_TMP/seed.raw"
-  assert_eq "--mount-named cache:/d:kind=disk,size=1G" \
-    "$(_msb_volume cache:/d:kind=disk,size=1G)"
-  assert_eq "--mount-disk $TEST_TMP/seed.raw:/seed:fstype=ext4,ro" \
-    "$(_msb_volume "$TEST_TMP/seed.raw:/seed:kind=disk,fstype=ext4,ro")"
-  assert_eq "--mount-owned /var/lib/docker:kind=disk,size=10G" \
-    "$(_msb_volume :/var/lib/docker:kind=disk,size=10G)"
-  assert_eq "--mount-owned /d:kind=disk,size=1G" "$(_msb_volume :/d:Z,kind=disk,size=1G)"
-}
-
-# A bare name is a named disk volume, even when a file or directory of that
-# name exists in the current directory. ./ makes it a host path.
-test_msb_volume_disk_names_shadow_local_files() {
-  cd "$TEST_TMP"
-  mkdir cache
-  : > seed.raw
-  assert_eq "--mount-named cache:/d:kind=disk,size=1G" "$(_msb_volume cache:/d:kind=disk,size=1G)"
-  assert_eq "--mount-named seed.raw:/d:kind=disk,size=1G" "$(_msb_volume seed.raw:/d:kind=disk,size=1G)"
-  assert_eq "--mount-disk $TEST_TMP/seed.raw:/d" "$(_msb_volume ./seed.raw:/d:kind=disk)"
-  assert_fails _msb_volume ./cache:/d:kind=disk,size=1G
-  assert_contains "$TEST_TMP/out" "is a directory"
-}
-
-test_msb_volume_rejects_bad_disks() {
-  : > "$TEST_TMP/seed.raw"
-  assert_fails _msb_volume "$TEST_TMP:/d:kind=disk,size=1G"
-  assert_contains "$TEST_TMP/out" "is a directory, it cannot be disk-backed"
-  assert_fails _msb_volume "$TEST_TMP/seed.raw:/d:kind=disk,size=1G"
-  assert_contains "$TEST_TMP/out" "has a size already"
-  assert_fails _msb_volume "$TEST_TMP/missing.raw:/d:kind=disk"
-  assert_contains "$TEST_TMP/out" "not found"
-  assert_fails _msb_volume /dev/null:/d:kind=disk
-  assert_contains "$TEST_TMP/out" "'/dev/null' is not a regular file"
-}
-
 test_run_msb_translates_volumes() {
   use_fake_msb
   microvm_runtime msb
   microvm_run -n vm -e /ep -v /cache:/cache:Z,rw -- img
   assert_contains "$TEST_TMP/msb.log" "--volume /cache:/cache:rw "
   assert_not_contains "$TEST_TMP/msb.log" "Z"
-}
-
-test_check_mount_warns_on_shared_disks() {
-  use_fake_msb
-  microvm_runtime msb
-  microvm_check_mount cache:/c:kind=disk,size=1G 2> "$TEST_TMP/err"
-  assert_contains "$TEST_TMP/err" "Disk volume 'cache' is mounted read-write"
-  for mount in cache:/c:kind=disk,ro :/d:kind=disk,size=1G ./seed.raw:/s:kind=disk cache:/c /a:/b; do
-    microvm_check_mount "$mount" 2> "$TEST_TMP/err"
-    assert_eq "" "$(cat "$TEST_TMP/err")" "no warning for $mount"
-  done
-  microvm_runtime podman
-  microvm_check_mount cache:/c:kind=disk,size=1G 2> "$TEST_TMP/err"
-  assert_eq "" "$(cat "$TEST_TMP/err")" "no warning without msb"
 }
 
 test_run_msb_disk_mounts() {
@@ -383,13 +320,6 @@ test_run_podman_rejects_disk_images() {
   assert_contains "$TEST_TMP/out" "can only be mounted with the msb runtime"
 }
 
-# As with msb, a bare word names a volume, even when a local file has its name.
-test_dir_volume_keeps_bare_disk_names() {
-  cd "$TEST_TMP"
-  : > cache
-  assert_eq "cache:/c" "$(_microvm_dir_volume cache:/c:kind=disk,size=1G 2>/dev/null)"
-}
-
 test_krunvm_create_disk_mounts() {
   # No krunvm in the fixtures: record its arguments instead.
   # shellcheck disable=SC2329 # Called by _krunvm_create
@@ -452,168 +382,6 @@ test_msb_pull_fails_on_first_error() {
     fail "pull should fail when one image cannot be pulled"
   fi
   assert_not_contains "$TEST_TMP/msb.log" "pull good/image"
-}
-
-test_msb_volume_resolves_relative_paths() {
-  mkdir -p "$TEST_TMP/cache"
-  assert_eq "--volume $TEST_TMP/cache:/opt/cache" "$(_msb_volume cache:/opt/cache)"
-  assert_eq "--volume $TEST_TMP/cache:/opt/cache:ro" "$(_msb_volume ./cache:/opt/cache:Z,ro)"
-  assert_eq "--volume missing:/opt/x" "$(_msb_volume missing:/opt/x 2> "$TEST_TMP/err")"
-  assert_contains "$TEST_TMP/err" "named volume"
-}
-
-test_msb_volume_logs_percent_signs() {
-  _msb_volume 100%cache:/opt/x 2> "$TEST_TMP/err" >/dev/null
-  assert_contains "$TEST_TMP/err" "Mount source '100%cache' is not a host path"
-}
-
-# Prepend the fake curl to the PATH
-use_fake_curl() {
-  PATH="$TESTS_ROOTDIR/fixtures/curl:$PATH"
-}
-
-test_resolve_pinned_is_unchanged() {
-  use_fake_curl
-  assert_eq "o/i@sha256:abc" "$(microvm_resolve o/i@sha256:abc)"
-  assert_eq 0 "$(count_lines "$TEST_TMP/curl.log")" "no registry request"
-}
-
-test_resolve_tag_to_digest() {
-  use_fake_curl
-  assert_eq "ghcr.io/o/i@sha256:feedface" "$(microvm_resolve ghcr.io/o/i:latest)"
-  assert_contains "$TEST_TMP/curl.log" "https://ghcr.io/v2/o/i/manifests/latest"
-  assert_contains "$TEST_TMP/curl.log" "application/vnd.oci.image.index.v1+json"
-}
-
-test_resolve_default_tag_and_port() {
-  use_fake_curl
-  assert_eq "localhost:5000/o/i@sha256:feedface" "$(microvm_resolve localhost:5000/o/i)"
-  assert_contains "$TEST_TMP/curl.log" "https://localhost:5000/v2/o/i/manifests/latest"
-}
-
-test_resolve_docker_hub_names() {
-  use_fake_curl
-  assert_eq "alpine@sha256:feedface" "$(microvm_resolve alpine:3.22)"
-  assert_contains "$TEST_TMP/curl.log" "https://registry-1.docker.io/v2/library/alpine/manifests/3.22"
-  assert_eq "docker.io/library/alpine@sha256:feedface" "$(microvm_resolve docker.io/library/alpine)"
-  assert_contains "$TEST_TMP/curl.log" "https://registry-1.docker.io/v2/library/alpine/manifests/latest"
-  assert_eq "o/i@sha256:feedface" "$(microvm_resolve o/i:v1)"
-  assert_contains "$TEST_TMP/curl.log" "https://registry-1.docker.io/v2/o/i/manifests/v1"
-}
-
-test_resolve_with_anonymous_token() {
-  use_fake_curl
-  FAKE_CURL_MODE=auth
-  export FAKE_CURL_MODE
-  assert_eq "ghcr.io/o/i@sha256:feedface" "$(microvm_resolve ghcr.io/o/i:latest)"
-  assert_contains "$TEST_TMP/curl.log" "https://auth.example/token?service=registry.example&scope=repository:o/i:pull"
-  assert_contains "$TEST_TMP/curl.log" "Authorization: Bearer faketoken"
-  assert_eq 3 "$(grep -c -- '--connect-timeout 10 --max-time 30' "$TEST_TMP/curl.log")" \
-    "all requests are bounded"
-}
-
-test_resolve_falls_back_on_errors() {
-  use_fake_curl
-  for FAKE_CURL_MODE in 404 fail hang; do
-    export FAKE_CURL_MODE
-    assert_eq "ghcr.io/o/i:latest" "$(microvm_resolve ghcr.io/o/i:latest 2> "$TEST_TMP/err")" \
-      "unchanged reference on $FAKE_CURL_MODE"
-    assert_contains "$TEST_TMP/err" "Cannot resolve digest"
-  done
-}
-
-# Through a HTTPS proxy, curl outputs the answer to CONNECT first.
-test_resolve_through_proxy() {
-  use_fake_curl
-  FAKE_CURL_PROXY=1
-  FAKE_CURL_MODE=auth
-  export FAKE_CURL_PROXY FAKE_CURL_MODE
-  assert_eq "ghcr.io/o/i@sha256:feedface" "$(microvm_resolve ghcr.io/o/i:latest)"
-  assert_contains "$TEST_TMP/curl.log" "Authorization: Bearer faketoken"
-  FAKE_CURL_MODE=404
-  assert_eq "ghcr.io/o/i:latest" "$(microvm_resolve ghcr.io/o/i:latest 2> "$TEST_TMP/err")"
-  assert_contains "$TEST_TMP/err" "HTTP status: '404'"
-}
-
-# Seed the fake msb cache with images of ghcr.io/o/i pinned by digest (d1
-# oldest to d4 newest), a tag of the same repository and another repository.
-seed_msb_images() {
-  cat > "$TEST_TMP/msb.images" <<EOI
-2026-01-01T00:00:01.000+00:00 ghcr.io/o/i@sha256:d1
-2026-01-01T00:00:02.000+00:00 ghcr.io/o/i@sha256:d2
-2026-01-01T00:00:03.000+00:00 ghcr.io/o/i@sha256:d3
-2026-01-01T00:00:04.000+00:00 ghcr.io/o/i@sha256:d4
-2026-01-01T00:00:00.000+00:00 ghcr.io/o/i:main
-2026-01-01T00:00:00.000+00:00 ghcr.io/o/other@sha256:x1
-EOI
-}
-
-test_prune_keeps_latest() {
-  use_fake_msb
-  microvm_runtime msb
-  seed_msb_images
-  microvm_prune ghcr.io/o/i@sha256:d4 2
-  assert_contains "$TEST_TMP/msb.images" "ghcr.io/o/i@sha256:d4"
-  assert_contains "$TEST_TMP/msb.images" "ghcr.io/o/i@sha256:d3"
-  assert_not_contains "$TEST_TMP/msb.images" "ghcr.io/o/i@sha256:d2"
-  assert_not_contains "$TEST_TMP/msb.images" "ghcr.io/o/i@sha256:d1"
-  assert_contains "$TEST_TMP/msb.images" "ghcr.io/o/i:main" "tags are not pruned"
-  assert_contains "$TEST_TMP/msb.images" "ghcr.io/o/other@sha256:x1" "other repositories are not pruned"
-}
-
-test_prune_always_keeps_current() {
-  use_fake_msb
-  microvm_runtime msb
-  seed_msb_images
-  microvm_prune ghcr.io/o/i@sha256:d1 1
-  assert_contains "$TEST_TMP/msb.images" "ghcr.io/o/i@sha256:d1"
-  assert_eq 0 "$(grep -c 'o/i@sha256:d[234]' "$TEST_TMP/msb.images")" "all others removed"
-}
-
-test_prune_skips_images_in_use() {
-  use_fake_msb
-  microvm_runtime msb
-  seed_msb_images
-  echo "ghcr.io/o/i@sha256:d1" > "$TEST_TMP/msb.inuse"
-  microvm_prune ghcr.io/o/i@sha256:d4 1
-  assert_contains "$TEST_TMP/msb.images" "ghcr.io/o/i@sha256:d1" "image in use is kept"
-  assert_not_contains "$TEST_TMP/msb.images" "ghcr.io/o/i@sha256:d2"
-}
-
-test_prune_disabled_or_not_applicable() {
-  use_fake_msb
-  microvm_runtime msb
-  seed_msb_images
-  microvm_prune ghcr.io/o/i@sha256:d4 0
-  microvm_prune ghcr.io/o/i:latest 1
-  assert_eq 6 "$(count_lines "$TEST_TMP/msb.images")" "nothing removed"
-  microvm_runtime podman
-  microvm_prune ghcr.io/o/i@sha256:d4 1
-  assert_not_contains "$TEST_TMP/podman.log" "image"
-}
-
-# A partial list could hold old images only, and remove the ones to keep.
-test_prune_nothing_when_listing_fails() {
-  use_fake_msb
-  microvm_runtime msb
-  seed_msb_images
-  FAKE_MSB_LIST_FAILS=1
-  export FAKE_MSB_LIST_FAILS
-  if microvm_prune ghcr.io/o/i@sha256:d4 1; then fail "failing to list should be reported"; fi
-  assert_eq 6 "$(count_lines "$TEST_TMP/msb.images")" "nothing removed"
-}
-
-# Token endpoints may answer with token, access_token, or both.
-test_resolve_token_fields() {
-  use_fake_curl
-  FAKE_CURL_MODE=auth
-  export FAKE_CURL_MODE FAKE_CURL_TOKEN_FIELDS
-  for FAKE_CURL_TOKEN_FIELDS in token access_token; do
-    : > "$TEST_TMP/curl.log"
-    assert_eq "ghcr.io/o/i@sha256:feedface" "$(microvm_resolve ghcr.io/o/i:latest)" \
-      "resolved with $FAKE_CURL_TOKEN_FIELDS only"
-    assert_contains "$TEST_TMP/curl.log" "Authorization: Bearer faketoken"
-  done
 }
 
 # A failed query of the jobs leaves the state of the entrypoint unknown: never

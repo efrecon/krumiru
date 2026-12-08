@@ -140,3 +140,8 @@ count_lines() {
     echo 0
   fi
 }
+
+# Prepend the fake msb to the PATH
+use_fake_msb() {
+  PATH="$TESTS_ROOTDIR/fixtures/msb:$PATH"
+}

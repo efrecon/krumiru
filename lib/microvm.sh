@@ -1,7 +1,7 @@
 #!/bin/sh
 
 # This implements an API to manage microVMs using msb (microsandbox), krunvm
-# and podman.
+# and podman. microvm_run with -v mounts also needs mount.sh.
 
 # Shell sanity. Stop on errors and undefined variables.
 set -eu
@@ -28,10 +28,6 @@ if set -o | grep -q 'pipefail'; then set -o pipefail; fi
 # stop gracefully before killing it, when using the msb runtime. Same as the
 # podman default.
 : "${KRUMIRU_MSB_STOP_TIMEOUT:="10"}"
-
-# Maximum time, in seconds, for each registry request when resolving the digest
-# of an image, connecting included. On timeout, the image tag is used as is.
-: "${KRUMIRU_RESOLVE_TIMEOUT:="30"}"
 
 # Directory used for VM->PID mapping when using krunvm
 : "${KRUMIRU_STORAGE:=""}"
@@ -139,132 +135,6 @@ microvm_list() {
 }
 
 
-# Print the comma-separated mount options passed as the first argument, without
-# kind=disk and the options matching any of the other arguments, globs.
-_microvm_mount_opts() {
-  _mmo_list=$1
-  _mmo_kept=
-  shift
-  for _mmo_opt in $(printf %s\\n "$_mmo_list" | tr ',' ' '); do
-    if [ "$_mmo_opt" = "kind=disk" ]; then
-      continue
-    elif glob_match "$_mmo_opt" "$@"; then
-      debug "Dropping unsupported mount option '%s'" "$_mmo_opt"
-    else
-      _mmo_kept="${_mmo_kept:+"${_mmo_kept},"}$_mmo_opt"
-    fi
-  done
-  printf %s\\n "$_mmo_kept"
-  unset _mmo_list _mmo_kept _mmo_opt
-}
-
-
-# Translate a podman-style mount specification, SRC:DEST[:OPTIONS], into the
-# msb flag and the specification for it, printed on one line, separated by a
-# space. msb accepts ro and rw, but rejects the SELinux relabelling options z
-# and Z, which are dropped. msb reads a SRC that is not a path as a named
-# volume: relative SRCs that exist on the host are made absolute. The kind=disk
-# option opts in for an ext4 disk, mounted over virtio-blk rather than virtiofs,
-# e.g. for extended attributes: a disk image when SRC is a path (/, ./ or ../),
-# a named disk volume when SRC is a bare name, and a disk private to the sandbox
-# when SRC is empty.
-_msb_volume() {
-  _mv_src=${1%%:*}
-  _mv_rest=${1#*:}
-  _mv_dst=${_mv_rest%%:*}
-  _mv_opts=
-  [ "$_mv_rest" != "$_mv_dst" ] && _mv_opts=${_mv_rest#*:}
-  _mv_disk=0
-  glob_match ",$_mv_opts," '*,kind=disk,*' && _mv_disk=1
-  # msb rejects the SELinux relabelling options.
-  _mv_opts=$(_microvm_mount_opts "$_mv_opts" z Z)
-  # A disk is a host file only when given as a path: a bare word names a
-  # volume, even when a file or directory of that name exists here.
-  if [ -n "$_mv_src" ] && ! glob_match "$_mv_src" '/*'; then
-    if [ "$_mv_disk" = 1 ]; then
-      if glob_match "$_mv_src" './*' '../*'; then
-        _mv_src="$(pwd -P)/${_mv_src#./}"
-      fi
-    elif [ -e "$_mv_src" ]; then
-      _mv_src="$(pwd -P)/${_mv_src#./}"
-    fi
-  fi
-  # Pick the msb flag from the mount kind, refuse sources that are not images.
-  if [ "$_mv_disk" = 0 ]; then
-    if ! glob_match "$_mv_src" '/*'; then
-      warn "Mount source '%s' is not a host path, msb will use it as a named volume" "$_mv_src"
-    fi
-    printf -- '--volume %s:%s%s\n' "$_mv_src" "$_mv_dst" "${_mv_opts:+":$_mv_opts"}"
-  elif [ -z "$_mv_src" ]; then
-    printf -- '--mount-owned %s:kind=disk%s\n' "$_mv_dst" "${_mv_opts:+",$_mv_opts"}"
-  elif ! glob_match "$_mv_src" '/*'; then
-    printf -- '--mount-named %s:%s:kind=disk%s\n' "$_mv_src" "$_mv_dst" "${_mv_opts:+",$_mv_opts"}"
-  elif ! [ -e "$_mv_src" ]; then
-    error "Disk image '%s' not found" "$_mv_src"
-  elif [ -d "$_mv_src" ]; then
-    error "Mount source '%s' is a directory, it cannot be disk-backed" "$_mv_src"
-  elif ! [ -f "$_mv_src" ]; then
-    error "Mount source '%s' is not a regular file, only disk images can be mounted" "$_mv_src"
-  else
-    if glob_match ",$_mv_opts," '*,size=*'; then
-      error "Disk image '%s' has a size already, remove size= from its mount" "$_mv_src"
-    fi
-    printf -- '--mount-disk %s:%s%s\n' "$_mv_src" "$_mv_dst" "${_mv_opts:+":$_mv_opts"}"
-  fi
-  unset _mv_src _mv_rest _mv_dst _mv_opts _mv_disk
-}
-
-
-# Warn about the mount specification passed as an argument, SRC:DEST[:OPTIONS],
-# when it is a named disk volume mounted read-write with msb. Disks are block
-# devices: sandboxes writing to the same one at once, e.g. the runners of a
-# pool, may corrupt its filesystem.
-microvm_check_mount() {
-  [ -z "$KRUMIRU_RUNTIME" ] && microvm_runtime
-  [ "$KRUMIRU_RUNTIME" = "msb" ] || return 0
-  _mcm_src=${1%%:*}
-  _mcm_opts=${1#*:}
-  if [ "$_mcm_opts" = "${_mcm_opts#*:}" ]; then
-    _mcm_opts=
-  else
-    _mcm_opts=${_mcm_opts#*:}
-  fi
-  if [ -n "$_mcm_src" ] \
-      && ! glob_match "$_mcm_src" '/*' './*' '../*' \
-      && glob_match ",$_mcm_opts," '*,kind=disk,*' \
-      && ! glob_match ",$_mcm_opts," '*,ro,*'; then
-    warn "Disk volume '%s' is mounted read-write: only one runner at a time may use it, add ro to share it" "$_mcm_src"
-  fi
-  unset _mcm_src _mcm_opts
-}
-
-
-# Print the mount specification passed as an argument, SRC:DEST[:OPTIONS],
-# without the options of disk-backed mounts, for runtimes that only mount
-# directories. Fail on disk images, which have no directory equivalent.
-_microvm_dir_volume() {
-  _mdv_src=${1%%:*}
-  _mdv_rest=${1#*:}
-  _mdv_dst=${_mdv_rest%%:*}
-  _mdv_opts=
-  [ "$_mdv_rest" != "$_mdv_dst" ] && _mdv_opts=${_mdv_rest#*:}
-  _mdv_disk=0
-  glob_match ",$_mdv_opts," '*,kind=disk,*' && _mdv_disk=1
-  # Directories have no use for the options only disks understand.
-  _mdv_opts=$(_microvm_mount_opts "$_mdv_opts" 'size=*' 'format=*' 'fstype=*')
-  # Keep directories, refuse image files, mount other disks as directories.
-  if [ "$_mdv_disk" = 0 ]; then
-    printf %s\\n "$1"
-  elif glob_match "$_mdv_src" '/*' './*' '../*' && [ -f "$_mdv_src" ]; then
-    error "Disk image '%s' can only be mounted with the msb runtime" "$_mdv_src"
-  else
-    warn "Disk-backed mounts need the msb runtime, mounting '%s' as a directory" "$_mdv_dst"
-    printf %s:%s%s\\n "$_mdv_src" "$_mdv_dst" "${_mdv_opts:+":$_mdv_opts"}"
-  fi
-  unset _mdv_src _mdv_rest _mdv_dst _mdv_opts _mdv_disk
-}
-
-
 # File, inside msb sandboxes, holding the PID of the entrypoint run by
 # microvm_run. msb stop powers the sandbox off right after signalling its
 # processes, so the entrypoint is signalled through this PID instead, and given
@@ -347,7 +217,7 @@ _msb_create() {
   if [ -n "$KRUMIRU_VOLS" ]; then
     while IFS= read -r mount || [ -n "$mount" ]; do
       if [ -n "$mount" ]; then
-        _mc_vol=$(_msb_volume "$mount") || { unset _mc_vol; return 1; }
+        _mc_vol=$(mount_msb_volume "$mount") || { unset _mc_vol; return 1; }
         set -- "$@" "${_mc_vol%% *}" "${_mc_vol#* }"
       fi
     done <<EOF
@@ -373,7 +243,7 @@ _krunvm_create() {
   if [ -n "$KRUMIRU_VOLS" ]; then
     while IFS= read -r mount || [ -n "$mount" ]; do
       if [ -n "$mount" ]; then
-        _kc_vol=$(_microvm_dir_volume "$mount") || { unset _kc_vol; return 1; }
+        _kc_vol=$(mount_dir_volume "$mount") || { unset _kc_vol; return 1; }
         if glob_match "$_kc_vol" ':*'; then
           error "Mount of '%s' has no source, krunvm needs a host directory" "${_kc_vol#:}"
         fi
@@ -389,6 +259,132 @@ EOF
     unset _kc_vol
   fi
   run_krunvm create "$KRUMIRU_IMAGE" "$@"
+}
+
+# Run the image passed as the first argument in a msb sandbox, with the other
+# arguments passed to the entrypoint, as set by microvm_run. Without a
+# terminal, msb run only prints the output of its command once it has ended.
+# msb exec --stream relays output as it comes, but kills its command with
+# SIGKILL when interrupted, e.g. ctrl+c, so the runner cannot unregister.
+# Instead, boot an idle sandbox, and run the entrypoint in it as a detached job,
+# which lives on its own. Relay its output as it comes with msb logs, and get
+# its exit status from msb jobs, as msb wait does not report it.
+_msb_run() {
+  _msb_create "$1" || return
+  shift
+  verbose "Starting entrypoint $KRUMIRU_ENTRYPOINT in sandbox '${KRUMIRU_NAME}'"
+  trace "Running: msb exec -d --no-stdin $KRUMIRU_NAME -- $KRUMIRU_ENTRYPOINT $*"
+  # Record the PID of the entrypoint, to signal it from microvm_stop. exec
+  # keeps the PID of the wrapper shell.
+  # shellcheck disable=SC2016 # Expanded by the shell in the sandbox
+  _msr_job=$(msb exec -d --no-stdin "$KRUMIRU_NAME" -- \
+              sh -c 'echo "$$" > "$0" && exec "$@"' "$_MSB_PIDFILE" \
+                "$KRUMIRU_ENTRYPOINT" "$@" </dev/null) || { set -- "$?"; unset _msr_job; return "$1"; }
+  debug "Entrypoint runs as job $_msr_job"
+  # Replays output from the start, and ends with the job, or the sandbox.
+  _msr_status=0
+  msb logs -f --job "$_msr_job" "$KRUMIRU_NAME" || _msr_status=$?
+  # The state of the job might lag behind the end of its output: check it a few
+  # times before deciding that it still runs. A failed query leaves the state
+  # unknown, and is retried as well.
+  _msr_tries=0
+  _msr_state=$(_msb_job "$KRUMIRU_NAME" "$_msr_job" state) || _msr_state=unknown
+  while { [ "$_msr_state" = "running" ] || [ "$_msr_state" = "unknown" ]; } && [ "$_msr_tries" -lt 5 ]; do
+    sleep 0.2
+    _msr_tries=$((_msr_tries+1))
+    _msr_state=$(_msb_job "$KRUMIRU_NAME" "$_msr_job" state) || _msr_state=unknown
+  done
+  if [ "$_msr_state" = "running" ] || [ "$_msr_state" = "unknown" ]; then
+    # msb logs was interrupted, e.g. ctrl+c, or the end of the job cannot be
+    # confirmed. Leave the entrypoint running, for the caller to terminate it
+    # through microvm_stop or microvm_wait, and let it clean up.
+    debug "Entrypoint of sandbox '${KRUMIRU_NAME}' still running, or in an unknown state ($_msr_state)"
+    if [ "$_msr_status" = 0 ]; then _msr_status=1; fi
+  else
+    # The job has ended, or the sandbox was stopped, and the job is gone.
+    _msr_code=$(_msb_job "$KRUMIRU_NAME" "$_msr_job" exit_code || true)
+    # return only takes 0-255: larger codes could wrap to a success.
+    if glob_match "$_msr_code" '' '*[!0-9]*' || ! [ "$_msr_code" -le 255 ] 2>/dev/null; then
+      _msr_status=1
+    else
+      _msr_status=$_msr_code
+    fi
+    # The sandbox idles once the entrypoint has ended. Stop it, so that it ends
+    # as with msb run. Nothing runs in it anymore: there is no need to wait. It
+    # might also already be stopped or removed.
+    if ! msb stop -f "$KRUMIRU_NAME" >/dev/null 2>&1; then
+      debug "Sandbox '${KRUMIRU_NAME}' already stopped"
+    fi
+  fi
+  set -- "$_msr_status"
+  unset _msr_job _msr_status _msr_tries _msr_state _msr_code
+  return "$1"
+}
+
+# Run the image passed as the first argument in a podman container, with the
+# other arguments passed to the entrypoint, as set by microvm_run.
+_podman_run() {
+  set -- \
+    --runtime "$(_podman_runtime)" \
+    --rm \
+    --tty \
+    --name "$KRUMIRU_NAME" \
+    --cpus "$KRUMIRU_CPUS" \
+    --memory "${KRUMIRU_MEM}m" \
+    --dns "$KRUMIRU_DNS" \
+    --entrypoint "$KRUMIRU_ENTRYPOINT" \
+    "$@"
+  if [ -n "$KRUMIRU_VOLS" ]; then
+    while IFS= read -r _pr_mount || [ -n "$_pr_mount" ]; do
+      if [ -n "$_pr_mount" ]; then
+        _pr_vol=$(mount_dir_volume "$_pr_mount") || { unset _pr_mount _pr_vol _pr_dst _pr_opts; return 1; }
+        if glob_match "$_pr_vol" ':*'; then
+          # No source: an anonymous volume, which needs no relabelling. podman
+          # would read DEST:OPTIONS as SRC:DEST: pass ro through --mount
+          # instead.
+          _pr_vol=${_pr_vol#:}
+          _pr_dst=${_pr_vol%%:*}
+          _pr_opts=
+          [ "$_pr_vol" != "$_pr_dst" ] && _pr_opts=${_pr_vol#*:}
+          if glob_match ",$_pr_opts," '*,ro,*'; then
+            set -- --mount "type=volume,destination=${_pr_dst},ro=true" "$@"
+          else
+            set -- --volume "$_pr_dst" "$@"
+          fi
+        elif [ -z "$(printf %s\\n "$_pr_vol"|cut -d ':' -f 3)" ]; then
+          set -- --volume "${_pr_vol}:Z,rw" "$@"
+        else
+          set -- --volume "${_pr_vol}" "$@"
+        fi
+      fi
+    done <<EOF
+$(printf %s\\n "$KRUMIRU_VOLS")
+EOF
+    unset _pr_mount _pr_vol _pr_dst _pr_opts
+  fi
+  verbose "Starting container '${KRUMIRU_NAME}' with entrypoint $KRUMIRU_ENTRYPOINT"
+  trace "Running: podman run $*"
+  podman run "$@"
+}
+
+# Run the image passed as the first argument in a krunvm microVM, with the
+# other arguments passed to the entrypoint, as set by microvm_run. The PID of
+# krunvm is kept in KRUMIRU_PID, and in the storage, for microvm_stop.
+_krunvm_run() {
+  _krunvm_create "$1"
+  shift
+
+  verbose "Starting microVM '${KRUMIRU_NAME}' with entrypoint $KRUMIRU_ENTRYPOINT"
+  _kr_optstate=$(set +o)
+  set -m; # Disable job control
+  run_krunvm start "$KRUMIRU_NAME" "$KRUMIRU_ENTRYPOINT" -- "$@" </dev/null &
+  KRUMIRU_PID=$!
+  eval "$_kr_optstate"; # Restore options
+  unset _kr_optstate
+  printf %d\\n "$KRUMIRU_PID" > "${KRUMIRU_STORAGE}/${KRUMIRU_NAME}.pid"
+  verbose "Started microVM '$KRUMIRU_NAME' with PID $KRUMIRU_PID"
+  wait "$KRUMIRU_PID"
+  KRUMIRU_PID=
 }
 
 
@@ -432,119 +428,13 @@ microvm_run() {
 
   case "$KRUMIRU_RUNTIME" in
     msb)
-      # Without a terminal, msb run only prints the output of its command once
-      # it has ended. msb exec --stream relays output as it comes, but kills
-      # its command with SIGKILL when interrupted, e.g. ctrl+c, so the runner
-      # cannot unregister. Instead, boot an idle sandbox, and run the entrypoint
-      # in it as a detached job, which lives on its own. Relay its output as it
-      # comes with msb logs, and get its exit status from msb jobs, as msb wait
-      # does not report it.
-      _msb_create "$1" || return
-      shift
-      verbose "Starting entrypoint $KRUMIRU_ENTRYPOINT in sandbox '${KRUMIRU_NAME}'"
-      trace "Running: msb exec -d --no-stdin $KRUMIRU_NAME -- $KRUMIRU_ENTRYPOINT $*"
-      # Record the PID of the entrypoint, to signal it from microvm_stop. exec
-      # keeps the PID of the wrapper shell.
-      # shellcheck disable=SC2016 # Expanded by the shell in the sandbox
-      _job=$(msb exec -d --no-stdin "$KRUMIRU_NAME" -- \
-              sh -c 'echo "$$" > "$0" && exec "$@"' "$_MSB_PIDFILE" \
-                "$KRUMIRU_ENTRYPOINT" "$@" </dev/null) || return
-      debug "Entrypoint runs as job $_job"
-      # Replays output from the start, and ends with the job, or the sandbox.
-      _status=0
-      msb logs -f --job "$_job" "$KRUMIRU_NAME" || _status=$?
-      # The state of the job might lag behind the end of its output: check it
-      # a few times before deciding that it still runs. A failed query leaves
-      # the state unknown, and is retried as well.
-      _tries=0
-      _state=$(_msb_job "$KRUMIRU_NAME" "$_job" state) || _state=unknown
-      while { [ "$_state" = "running" ] || [ "$_state" = "unknown" ]; } && [ "$_tries" -lt 5 ]; do
-        sleep 0.2
-        _tries=$((_tries+1))
-        _state=$(_msb_job "$KRUMIRU_NAME" "$_job" state) || _state=unknown
-      done
-      if [ "$_state" = "running" ] || [ "$_state" = "unknown" ]; then
-        # msb logs was interrupted, e.g. ctrl+c, or the end of the job cannot
-        # be confirmed. Leave the entrypoint running, for the caller to
-        # terminate it through microvm_stop or microvm_wait, and let it clean
-        # up.
-        debug "Entrypoint of sandbox '${KRUMIRU_NAME}' still running, or in an unknown state ($_state)"
-        if [ "$_status" = 0 ]; then _status=1; fi
-      else
-        # The job has ended, or the sandbox was stopped, and the job is gone.
-        _code=$(_msb_job "$KRUMIRU_NAME" "$_job" exit_code || true)
-        # return only takes 0-255: larger codes could wrap to a success.
-        if glob_match "$_code" '' '*[!0-9]*' || ! [ "$_code" -le 255 ] 2>/dev/null; then
-          _status=1
-        else
-          _status=$_code
-        fi
-        # The sandbox idles once the entrypoint has ended. Stop it, so that it
-        # ends as with msb run. Nothing runs in it anymore: there is no need to
-        # wait. It might also already be stopped or removed.
-        if ! msb stop -f "$KRUMIRU_NAME" >/dev/null 2>&1; then
-          debug "Sandbox '${KRUMIRU_NAME}' already stopped"
-        fi
-      fi
-      return "$_status"
+      _msb_run "$@"
       ;;
     podman*)
-      set -- \
-        --runtime "$(_podman_runtime)" \
-        --rm \
-        --tty \
-        --name "$KRUMIRU_NAME" \
-        --cpus "$KRUMIRU_CPUS" \
-        --memory "${KRUMIRU_MEM}m" \
-        --dns "$KRUMIRU_DNS" \
-        --entrypoint "$KRUMIRU_ENTRYPOINT" \
-        "$@"
-      if [ -n "$KRUMIRU_VOLS" ]; then
-        while IFS= read -r mount || [ -n "$mount" ]; do
-          if [ -n "$mount" ]; then
-            _mr_vol=$(_microvm_dir_volume "$mount") || { unset _mr_vol _mr_dst _mr_opts; return 1; }
-            if glob_match "$_mr_vol" ':*'; then
-              # No source: an anonymous volume, which needs no relabelling.
-              # podman would read DEST:OPTIONS as SRC:DEST: pass ro through
-              # --mount instead.
-              _mr_vol=${_mr_vol#:}
-              _mr_dst=${_mr_vol%%:*}
-              _mr_opts=
-              [ "$_mr_vol" != "$_mr_dst" ] && _mr_opts=${_mr_vol#*:}
-              if glob_match ",$_mr_opts," '*,ro,*'; then
-                set -- --mount "type=volume,destination=${_mr_dst},ro=true" "$@"
-              else
-                set -- --volume "$_mr_dst" "$@"
-              fi
-            elif [ -z "$(printf %s\\n "$_mr_vol"|cut -d ':' -f 3)" ]; then
-              set -- --volume "${_mr_vol}:Z,rw" "$@"
-            else
-              set -- --volume "${_mr_vol}" "$@"
-            fi
-          fi
-        done <<EOF
-$(printf %s\\n "$KRUMIRU_VOLS")
-EOF
-        unset _mr_vol _mr_dst _mr_opts
-      fi
-      verbose "Starting container '${KRUMIRU_NAME}' with entrypoint $KRUMIRU_ENTRYPOINT"
-      trace "Running: podman run $*"
-      podman run "$@"
+      _podman_run "$@"
       ;;
     krunvm)
-      _krunvm_create "$1"
-      shift
-
-      verbose "Starting microVM '${KRUMIRU_NAME}' with entrypoint $KRUMIRU_ENTRYPOINT"
-      optstate=$(set +o)
-      set -m; # Disable job control
-      run_krunvm start "$KRUMIRU_NAME" "$KRUMIRU_ENTRYPOINT" -- "$@" </dev/null &
-      KRUMIRU_PID=$!
-      eval "$optstate"; # Restore options
-      printf %d\\n "$KRUMIRU_PID" > "${KRUMIRU_STORAGE}/${KRUMIRU_NAME}.pid"
-      verbose "Started microVM '$KRUMIRU_NAME' with PID $KRUMIRU_PID"
-      wait "$KRUMIRU_PID"
-      KRUMIRU_PID=
+      _krunvm_run "$@"
       ;;
     *)
       error "Unknown microVM runtime: $KRUMIRU_RUNTIME"
@@ -675,173 +565,6 @@ microvm_pull() {
       error "Unknown microVM runtime: $KRUMIRU_RUNTIME"
       ;;
   esac
-}
-
-# Print the last response of the headers passed as an argument, without
-# carriage returns. curl outputs several responses, e.g. the answer to CONNECT
-# when going through a HTTPS proxy, before the one from the server.
-_microvm_http_last() {
-  printf %s\\n "$1" |
-    tr -d '\r' |
-    awk '/^HTTP\//{ buf = "" } { buf = buf $0 "\n" } END { printf "%s", buf }'
-}
-
-# Print the HTTP status code of the headers passed as an argument, i.e. the
-# second field of the status line of the last response. sed reads all input,
-# whereas head would exit early, and could fail the writer with SIGPIPE.
-_microvm_http_status() {
-  _microvm_http_last "$1" | sed -n 1p | cut -d ' ' -f 2
-}
-
-# Print the value of the header named as the second argument, case-insensitive,
-# from the last response of the headers passed as the first argument. Print
-# nothing, without failing, when the header is absent.
-_microvm_http_header() {
-  _microvm_http_last "$1" |
-    grep_lenient -i "^${2}:" |
-    sed -n 1p |
-    sed 's/^[^:]*:[[:space:]]*//'
-}
-
-# Print the reference to the image passed as an argument, pinned to the digest
-# that its tag currently points to at the registry, e.g.
-# ghcr.io/owner/image:latest becomes ghcr.io/owner/image@sha256:... Print the
-# reference unchanged, with a warning, when the digest cannot be resolved, e.g.
-# private images or unreachable registry. References that already are pinned
-# are printed unchanged. This lets runtimes that never refresh a cached tag,
-# i.e. msb, pick up new versions of an image.
-microvm_resolve() {
-  if [ "$#" -lt 1 ]; then
-    error "No image name specified"
-  fi
-
-  if glob_match "$1" '*@*'; then
-    printf %s\\n "$1"
-    return 0
-  fi
-
-  # Split the reference into name and tag. The tag is after the last colon of
-  # the last path component, other colons separate the port of the registry.
-  _name=$1
-  _tag=latest
-  if glob_match "${1##*/}" '*:*'; then
-    _tag=${1##*:}
-    _name=${1%:*}
-  fi
-
-  # The registry is the first path component, when it looks like a host.
-  # Otherwise, this is an image at the Docker Hub.
-  _registry=docker.io
-  _repo=$_name
-  if glob_match "$_name" '*/*' && glob_match "${_name%%/*}" '*.*' '*:*' 'localhost'; then
-    _registry=${_name%%/*}
-    _repo=${_name#*/}
-  fi
-  if [ "$_registry" = "docker.io" ]; then
-    _registry=registry-1.docker.io
-    if ! glob_match "$_repo" '*/*'; then
-      _repo=library/$_repo
-    fi
-  fi
-
-  # HEAD the manifest of the tag. Accept multi-platform indices first, so the
-  # digest is the same for all platforms and the runtime picks its own.
-  _url="https://${_registry}/v2/${_repo}/manifests/${_tag}"
-  _accept="application/vnd.oci.image.index.v1+json"
-  _accept="${_accept},application/vnd.docker.distribution.manifest.list.v2+json"
-  _accept="${_accept},application/vnd.oci.image.manifest.v1+json"
-  _accept="${_accept},application/vnd.docker.distribution.manifest.v2+json"
-  debug "Resolving digest of $1 at $_url"
-  # Bound all requests, so an unresponsive registry cannot block runners.
-  # Timeouts are failures, and lead to using the tag as is.
-  _timeouts="--connect-timeout $((KRUMIRU_RESOLVE_TIMEOUT < 10 ? KRUMIRU_RESOLVE_TIMEOUT : 10)) --max-time $KRUMIRU_RESOLVE_TIMEOUT"
-  # shellcheck disable=SC2086 # Split timeout options on purpose
-  _headers=$(curl -sSI $_timeouts -H "Accept: $_accept" "$_url" 2>/dev/null) || _headers=""
-
-  # Most registries require a (anonymous) token, even for public images. Get one
-  # from the realm and service advertised in the 401 answer, and try again.
-  if [ "$(_microvm_http_status "$_headers")" = "401" ]; then
-    _auth=$(_microvm_http_header "$_headers" "www-authenticate")
-    _realm=$(printf %s\\n "$_auth" | sed -n 's/.*realm="\([^"]*\)".*/\1/p')
-    _service=$(printf %s\\n "$_auth" | sed -n 's/.*service="\([^"]*\)".*/\1/p')
-    _scope=$(printf %s\\n "$_auth" | sed -n 's/.*scope="\([^"]*\)".*/\1/p')
-    [ -z "$_scope" ] && _scope="repository:${_repo}:pull"
-    _token=
-    if [ -n "$_realm" ]; then
-      # shellcheck disable=SC2086 # Split timeout options on purpose
-      _json=$(curl -fsS $_timeouts "${_realm}?service=${_service}&scope=${_scope}" 2>/dev/null) || _json=""
-      # The token is in token, or in access_token (OAuth2 name) only.
-      for _field in token access_token; do
-        _token=$(printf %s\\n "$_json" | sed -n "s/.*\"${_field}\"[[:space:]]*:[[:space:]]*\"\\([^\"]*\\)\".*/\\1/p")
-        [ -n "$_token" ] && break
-      done
-    fi
-    if [ -n "$_token" ]; then
-      # shellcheck disable=SC2086 # Split timeout options on purpose
-      _headers=$(curl -sSI $_timeouts \
-                  -H "Accept: $_accept" \
-                  -H "Authorization: Bearer $_token" \
-                  "$_url" 2>/dev/null) || _headers=""
-    fi
-  fi
-
-  _status=$(_microvm_http_status "$_headers")
-  _digest=$(_microvm_http_header "$_headers" "docker-content-digest")
-  if glob_match "$_status:$_digest" '200:sha256:*'; then
-    debug "$1 resolves to $_digest"
-    printf '%s@%s\n' "$_name" "$_digest"
-  else
-    warn "Cannot resolve digest of $1 (HTTP status: '${_status:-none}'), using it as is"
-    printf %s\\n "$1"
-  fi
-}
-
-# Remove old images of the repository of the digest-pinned reference passed as
-# the first argument. Only images pinned by digest (as per microvm_resolve) are
-# considered, and the number passed as the second argument most recently pulled
-# are kept, the reference itself always included. 0 keeps everything. Images
-# still used by sandboxes are kept: msb refuses to remove them, and this is
-# retried at next prune. Only for msb, other runtimes keep one image per tag.
-# Returns 1 when images cannot be listed, so the caller can retry later.
-microvm_prune() {
-  [ -z "$KRUMIRU_RUNTIME" ] && microvm_runtime
-  [ "$KRUMIRU_RUNTIME" = "msb" ] || return 0
-  glob_match "$1" '*@sha256:*' || return 0
-  [ "${2:-0}" -gt 0 ] || return 0
-
-  _mp_name=${1%@*}
-  _mp_kept=1
-  # Print the pull time and reference of all cached images, newest first, and
-  # remove the ones of the same repository beyond the ones to keep.
-  if ! _mp_images=$(msb image list --format json); then
-    debug "Cannot list images, not pruning"
-    unset _mp_name _mp_kept _mp_images
-    return 1
-  fi
-  printf '%s\n' "$_mp_images" |
-    awk '
-      /"created_at"/ { c = $0; sub(/^[^:]*:[[:space:]]*"/, "", c); sub(/".*/, "", c) }
-      /"reference"/  { r = $0; sub(/^[^:]*:[[:space:]]*"/, "", r); sub(/".*/, "", r) }
-      /}/            { if (r != "") print c, r; c = ""; r = "" }
-    ' |
-    sort -r |
-    while read -r _ _mp_ref; do
-      case "$_mp_ref" in
-        "$1") continue;;
-        "${_mp_name}@sha256:"*) ;;
-        *) continue;;
-      esac
-      if [ "$_mp_kept" -lt "$2" ]; then
-        _mp_kept=$((_mp_kept+1))
-        continue
-      fi
-      if msb image remove -q "$_mp_ref" >/dev/null 2>&1; then
-        verbose "Removed old image $_mp_ref"
-      else
-        debug "Could not remove old image $_mp_ref, probably still in use"
-      fi
-    done
-  unset _mp_name _mp_kept _mp_images _mp_ref
 }
 
 microvm_cleanup() {
