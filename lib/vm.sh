@@ -15,9 +15,13 @@ set -eu
 if set -o | grep -q 'pipefail'; then set -o pipefail; fi
 
 
+# PID of the background process running the microVM, see vm_run.
+KRUMIRU_VM_PID=
+
+
 # Call the microvm_run function with the necessary arguments to start a runner
 vm_run() {
-  _id=$1;  # Remember the ID for later
+  _vr_id=$1
 
   # First prepare the arguments that will be sent to the entrypoint.sh script.
   # When an isolation environment can be constructed, create such a file and
@@ -27,25 +31,25 @@ vm_run() {
   if [ -n "$RUNNER_ENVIRONMENT" ]; then
     # Create an env file with most of the RUNNER_ variables. This works because
     # the `runner.sh` script that will be called uses the same set of variables.
-    verbose "Creating isolation environment ${RUNNER_ENVIRONMENT}/${_id}.env"
+    verbose "Creating isolation environment ${RUNNER_ENVIRONMENT}/${_vr_id}.env"
     # By name, as values can span several lines of the output of set.
-    for varname in $(env_names RUNNER_); do
-      if ! glob_match "$varname" \
+    for _vr_var in $(env_names RUNNER_); do
+      if ! glob_match "$_vr_var" \
           '*ROOTDIR*' '*ENVIRONMENT*' '*IMAGE*' '*MEMORY*' '*CPUS*' '*DNS*' '*MOUNT*' '*DIR*' '*PREFIX*'; then
-        env_assign "$varname" >> "${RUNNER_ENVIRONMENT}/${_id}.env"
+        env_assign "$_vr_var" >> "${RUNNER_ENVIRONMENT}/${_vr_id}.env"
       fi
     done
 
     # Pass the location of the env. file to the runner script
-    set -- -E "/${RUNNER_VM_ENVDIR}/${_id}.env"
+    set -- -E "/${RUNNER_VM_ENVDIR}/${_vr_id}.env"
 
     # Also pass the location of a file that will contain the token.
-    set -- -k "/${RUNNER_VM_ENVDIR}/${_id}.tkn" "$@"
+    set -- -k "/${RUNNER_VM_ENVDIR}/${_vr_id}.tkn" "$@"
   else
     set -- \
         -g "$RUNNER_GITHUB" \
         -G "$RUNNER_GROUP" \
-        -i "$_id" \
+        -i "$_vr_id" \
         -l "$RUNNER_LOG" \
         -L "$RUNNER_LABELS" \
         -p "$RUNNER_PRINCIPAL" \
@@ -74,7 +78,7 @@ vm_run() {
     -c "$RUNNER_CPUS" \
     -m "$RUNNER_MEMORY" \
     -d "$RUNNER_DNS" \
-    -n "${RUNNER_PREFIX}-$_id" \
+    -n "${RUNNER_PREFIX}-$_vr_id" \
     -e "$RUNNER_ENTRYPOINT" \
     "$@"
   if [ -n "${RUNNER_DIR:-}" ]; then
@@ -84,9 +88,9 @@ vm_run() {
     set -- -v "${RUNNER_ENVIRONMENT}:/${RUNNER_VM_ENVDIR}" "$@"
   fi
   if [ -n "$RUNNER_MOUNT" ]; then
-    while IFS= read -r mount || [ -n "$mount" ]; do
-      if [ -n "$mount" ]; then
-        set -- -v "$mount" "$@"
+    while IFS= read -r _vr_mount || [ -n "$_vr_mount" ]; do
+      if [ -n "$_vr_mount" ]; then
+        set -- -v "$_vr_mount" "$@"
       fi
     done <<EOF
 $(printf %s\\n "$RUNNER_MOUNT")
@@ -98,13 +102,17 @@ EOF
   # whereas it would only be handled once a command in the foreground ends,
   # i.e. the microVM. The EXIT trap then terminates the microVM.
   microvm_run "$@" &
-  _vm_pid=$!
-  _status=0
-  wait "$_vm_pid" || _status=$?
-  _vm_pid=
+  KRUMIRU_VM_PID=$!
+  _vr_status=0
+  wait "$KRUMIRU_VM_PID" || _vr_status=$?
+  KRUMIRU_VM_PID=
   # A microVM stopped by the lifetime timer ends with an error, e.g. 143 for
   # podman: this is expected, and must not end the loop.
-  timer_settle "$_id" "$_status"
+  _vr_settled=0
+  timer_settle "$_vr_id" "$_vr_status" || _vr_settled=$?
+  set -- "$_vr_settled"
+  unset _vr_id _vr_var _vr_mount _vr_status _vr_settled
+  return "$1"
 }
 
 
@@ -127,10 +135,11 @@ vm_delete() {
 # for the entrypoint to read. Write to a temporary file in the same directory,
 # then rename it: the entrypoint polls for the file, and would otherwise read an
 # empty or partial secret, and discard the request.
-request() {
-  _tmp="$(dirname "$1")/.$(basename "$1").$$"
-  printf %s\\n "$RUNNER_SECRET" > "$_tmp"
-  mv -f "$_tmp" "$1"
+vm_request() {
+  _vq_tmp="$(dirname "$1")/.$(basename "$1").$$"
+  printf %s\\n "$RUNNER_SECRET" > "$_vq_tmp"
+  mv -f "$_vq_tmp" "$1"
+  unset _vq_tmp
 }
 
 vm_terminate() {
@@ -140,7 +149,7 @@ vm_terminate() {
       && [ -f "${RUNNER_ENVIRONMENT}/${1}.tkn" ] \
       && [ -n "${RUNNER_SECRET:-}" ]; then
     verbose "Requesting termination via ${RUNNER_ENVIRONMENT}/${1}.trm"
-    request "${RUNNER_ENVIRONMENT}/${1}.trm"
+    vm_request "${RUNNER_ENVIRONMENT}/${1}.trm"
     microvm_wait "${RUNNER_PREFIX}-$1"
   else
     microvm_stop "${RUNNER_PREFIX}-$1"
@@ -157,7 +166,7 @@ vm_terminate() {
 vm_expire() {
   if [ -n "$RUNNER_ENVIRONMENT" ]; then
     verbose "Runner $1 has run for $RUNNER_TERMINATE seconds, terminating it once idle"
-    request "${RUNNER_ENVIRONMENT}/${1}.xpr"
+    vm_request "${RUNNER_ENVIRONMENT}/${1}.xpr"
   else
     verbose "Runner $1 has run for $RUNNER_TERMINATE seconds, terminating it"
     timer_mark "$1"
