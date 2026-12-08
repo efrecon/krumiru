@@ -123,15 +123,19 @@ image_resolve() {
 
   _ir_status=$(_image_http_status "$_ir_headers")
   _ir_digest=$(_image_http_header "$_ir_headers" "docker-content-digest")
+  _ir_written=0
   if glob_match "$_ir_status:$_ir_digest" '200:sha256:*'; then
     debug "$1 resolves to $_ir_digest"
-    printf '%s@%s\n' "$_ir_name" "$_ir_digest"
+    printf '%s@%s\n' "$_ir_name" "$_ir_digest" || _ir_written=$?
   else
     warn "Cannot resolve digest of $1 (HTTP status: '${_ir_status:-none}'), using it as is"
-    printf %s\\n "$1"
+    printf %s\\n "$1" || _ir_written=$?
   fi
+  set -- "$_ir_written"
   unset _ir_name _ir_tag _ir_registry _ir_repo _ir_url _ir_accept _ir_timeouts _ir_headers \
-    _ir_auth _ir_realm _ir_service _ir_scope _ir_token _ir_json _ir_field _ir_status _ir_digest
+    _ir_auth _ir_realm _ir_service _ir_scope _ir_token _ir_json _ir_field _ir_status _ir_digest \
+    _ir_written
+  return "$1"
 }
 
 # Remove old images of the repository of the digest-pinned reference passed as
