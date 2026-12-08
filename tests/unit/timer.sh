@@ -66,7 +66,8 @@ test_timer_runs_command_after_delay() {
   assert_eq 61 "$(cat "$TEST_TMP/delay")" "requested delay"
   assert_no_file "$TEST_TMP/fired" "not before the delay"
   touch "$TEST_TMP/release"
-  wait_for_file "$TEST_TMP/fired"
+  # The file exists before the command has written to it: wait for its end.
+  wait "$KRUMIRU_TIMER_PID" || fail "timer failed"
   assert_eq "fired r1 with  spaces" "$(cat "$TEST_TMP/fired")"
 }
 
@@ -87,7 +88,7 @@ test_timer_start_replaces_previous_timer() {
   timer_start 0.2 r2 record second
   sleep 0.2
   assert_eq 0 "$(count_processes 'sleep 64')" "sleep of the previous timer"
-  wait_for_file "$TEST_TMP/fired"
+  wait "$KRUMIRU_TIMER_PID" || fail "timer failed"
   assert_eq "second" "$(cat "$TEST_TMP/fired")"
   timer_cancel
 }
