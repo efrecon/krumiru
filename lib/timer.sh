@@ -73,7 +73,14 @@ timer_settle() {
   _timer_status=$2
   # Only a marked runner was stopped by the timer, the mark is used once.
   if [ -n "$KRUMIRU_TIMER_DIR" ] && [ -f "${KRUMIRU_TIMER_DIR}/$1" ]; then
-    rm -f "${KRUMIRU_TIMER_DIR}/$1"
+    # A mark left behind would turn a later failure of the runner into success.
+    if ! rm -f "${KRUMIRU_TIMER_DIR}/$1"; then
+      warn "Cannot remove the lifetime mark of runner $1"
+      set -- "$_timer_status"
+      unset _timer_status
+      [ "$1" != 0 ] || set -- 1
+      return "$1"
+    fi
     _timer_wait=0
     # The timer might still be stopping the microVM: its status says if it did.
     if [ -n "$KRUMIRU_TIMER_PID" ]; then

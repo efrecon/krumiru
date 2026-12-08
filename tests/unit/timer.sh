@@ -180,6 +180,21 @@ test_timer_settle_waits_for_timer() {
   timer_cleanup
 }
 
+# A mark that cannot be removed fails settling, even for a microVM that succeeded.
+test_timer_settle_fails_on_stuck_mark() {
+  [ "$(id -u)" != 0 ] || return 0 # root ignores the permissions of the directory
+  timer_init
+  timer_mark r1
+  chmod a-w "$KRUMIRU_TIMER_DIR"
+  status=0
+  timer_settle r1 0 2>"$TEST_TMP/err" || status=$?
+  chmod u+w "$KRUMIRU_TIMER_DIR"
+  assert_eq 1 "$status"
+  assert_contains "$TEST_TMP/err" "Cannot remove the lifetime mark of runner r1"
+  assert_eq "" "$(set | grep '^_timer_[a-z_]*=' || true)" "variables of timer_settle"
+  timer_cleanup
+}
+
 # 65 is only used here.
 test_timer_cleanup_removes_directory_and_timer() {
   timer_init
