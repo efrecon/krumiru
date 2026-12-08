@@ -167,14 +167,17 @@ vm_terminate() {
 # its lifetime, from the timer. Ask an isolated runner to stop once idle,
 # through .xpr, so no job is cancelled. Otherwise, mark the runner, see
 # timer_settle, and stop its microVM. Not marked on .xpr: the mark would turn a
-# later failure into a success.
+# later failure into a success. An unmarked stop would end the loop instead.
 vm_expire() {
   if [ -n "$RUNNER_ENVIRONMENT" ]; then
     verbose "Runner $1 has run for $RUNNER_TERMINATE seconds, terminating it once idle"
     vm_request "${RUNNER_ENVIRONMENT}/${1}.xpr"
   else
+    if ! timer_mark "$1"; then
+      warn "Cannot mark runner $1 as stopped at the end of its lifetime, keeping it"
+      return 1
+    fi
     verbose "Runner $1 has run for $RUNNER_TERMINATE seconds, terminating it"
-    timer_mark "$1" || warn "Cannot mark runner $1 as stopped at the end of its lifetime"
     vm_terminate "$1"
   fi
 }

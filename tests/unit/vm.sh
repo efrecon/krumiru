@@ -142,10 +142,14 @@ test_vm_expire_marks_and_stops_without_environment() {
   timer_cleanup
 }
 
-test_vm_expire_stops_without_timer_init() {
+# Stopping an unmarked runner would end its loop without a replacement.
+test_vm_expire_keeps_runner_without_mark() {
   setup_runner
-  vm_expire r1 2>/dev/null
-  assert_contains "$TEST_TMP/podman.stopped" "krumiru-r1"
+  status=0
+  vm_expire r1 2>"$TEST_TMP/err" || status=$?
+  assert_eq 1 "$status"
+  assert_contains "$TEST_TMP/err" "Cannot mark runner r1 as stopped at the end of its lifetime, keeping it"
+  assert_no_file "$TEST_TMP/podman.stopped"
 }
 
 test_vm_delete_removes_environment_and_microvm() {
