@@ -19,7 +19,8 @@ if set -o | grep -q 'pipefail'; then set -o pipefail; fi
 KRUMIRU_VM_PID=
 
 
-# Call the microvm_run function with the necessary arguments to start a runner
+# Run the microVM of the runner which identifier is passed as an argument, until
+# it ends. Return its status, or 0 when the lifetime timer stopped it.
 vm_run() {
   _vr_id=$1
 
@@ -117,9 +118,10 @@ EOF
 }
 
 
+# Remove what is left of the runner which identifier is passed as an argument:
+# its isolation env file, and its microVM.
 vm_delete() {
-  # This is just a safety measure, the runner script should already have deleted
-  # the environment
+  # A safety measure: the entrypoint should already have removed the env file.
   if [ -n "$RUNNER_ENVIRONMENT" ] && [ -f "${RUNNER_ENVIRONMENT}/${1}.env" ]; then
     warn "Removing isolation environment ${RUNNER_ENVIRONMENT}/${1}.env"
     rm -f "${RUNNER_ENVIRONMENT}/${1}.env"
@@ -133,9 +135,8 @@ vm_delete() {
 }
 
 # Write the secret to the request file passed as an argument, e.g. .trm or .xpr,
-# for the entrypoint to read. Write to a temporary file in the same directory,
-# then rename it: the entrypoint polls for the file, and would otherwise read an
-# empty or partial secret, and discard the request.
+# for the entrypoint. Write, then rename: the entrypoint polls for the file, and
+# would discard a partial secret.
 vm_request() {
   _vq_tmp="$(dirname "$1")/.$(basename "$1").$$"
   printf %s\\n "$RUNNER_SECRET" > "$_vq_tmp"
@@ -143,9 +144,10 @@ vm_request() {
   unset _vq_tmp
 }
 
+# Terminate the runner which identifier is passed as an argument: request it
+# through the .trm file when the entrypoint can read it, and wait for the
+# microVM to end. Otherwise, stop the microVM.
 vm_terminate() {
-  # Request for termination through .trm file, whenever possible. Otherwise,
-  # just stop the VM.
   if [ -n "$RUNNER_ENVIRONMENT" ] \
       && [ -f "${RUNNER_ENVIRONMENT}/${1}.tkn" ] \
       && [ -n "${RUNNER_SECRET:-}" ]; then
@@ -158,12 +160,11 @@ vm_terminate() {
 }
 
 
-# Terminate the runner which identifier is passed as an argument, at the end of
-# its lifetime. Run by the timer, in the background, see timer_start. With an
-# isolation environment, ask the entrypoint to stop the runner once idle, so
-# that a job is not cancelled, through the .xpr file. Otherwise, stop the
-# microVM, job or not: mark the runner first, see timer_settle. The mark would
-# turn a later failure of a runner stopping by itself into a success.
+# Terminate the runner which identifier is passed as an argument at the end of
+# its lifetime, from the timer. Ask an isolated runner to stop once idle,
+# through .xpr, so no job is cancelled. Otherwise, mark the runner, see
+# timer_settle, and stop its microVM. Not marked on .xpr: the mark would turn a
+# later failure into a success.
 vm_expire() {
   if [ -n "$RUNNER_ENVIRONMENT" ]; then
     verbose "Runner $1 has run for $RUNNER_TERMINATE seconds, terminating it once idle"
