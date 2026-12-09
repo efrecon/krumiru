@@ -362,15 +362,15 @@ while true; do
   # microVM, in place of the PAT. Defer signals until the registration is known,
   # so cleanup removes a runner registered while stopping.
   if [ "$RUNNER_EPHEMERAL" = "jit" ]; then
-    SIGNALLED=
-    trap 'SIGNALLED=130' INT
-    trap 'SIGNALLED=143' TERM
+    RUNNER_SIGNALLED=
+    trap 'RUNNER_SIGNALLED=130' INT
+    trap 'RUNNER_SIGNALLED=143' TERM
     registered=1
     jit_register "$RUNNER_ID" || registered=0
     trap 'exit 130' INT
     trap 'exit 143' TERM
-    if [ -n "$SIGNALLED" ]; then
-      exit "$SIGNALLED"
+    if [ -n "$RUNNER_SIGNALLED" ]; then
+      exit "$RUNNER_SIGNALLED"
     fi
     if [ "$registered" = 0 ]; then
       error "Cannot create the JIT configuration of runner %s" "$RUNNER_NAME"

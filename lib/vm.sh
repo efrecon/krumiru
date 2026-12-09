@@ -40,7 +40,7 @@ vm_run() {
       if ! glob_match "$_vr_var" \
           '*_CPUS' '*_DIR' '*_DISTRO' '*_DNS' '*_ENTRYPOINT' '*_ENVIRONMENT' '*_IMAGE' '*_IMAGE_RUN' \
           '*_KEEP' '*_LOOP_ID' '*_MEMORY' '*_MOUNT' '*_PREFIX' '*_REFRESH' '*_REPEAT' \
-          '*_ROOTDIR' '*_RUNTIME' '*_TERMINATE' '*_VM_ENVDIR'; then
+          '*_ROOTDIR' '*_RUNTIME' '*_SIGNALLED' '*_TERMINATE' '*_VM_ENVDIR'; then
         # A JIT runner gets its configuration, in RUNNER_TOKEN, never the PAT.
         if [ "$RUNNER_EPHEMERAL" = "jit" ] && [ "$_vr_var" = "RUNNER_PAT" ]; then
           continue

@@ -86,12 +86,12 @@ test_vm_run_writes_jit_config_to_environment() {
   setup_runner
   use_environment
   RUNNER_EPHEMERAL=jit RUNNER_NAME=ubuntu-krun-r1 RUNNER_TOKEN=Y29uZmln
-  RUNNER_DISTRO=ubuntu
+  RUNNER_DISTRO=ubuntu RUNNER_SIGNALLED=''
   vm_run r1
   assert_contains "$TEST_TMP/env.copy" "RUNNER_EPHEMERAL='jit'"
   assert_contains "$TEST_TMP/env.copy" "RUNNER_TOKEN='Y29uZmln'"
   assert_contains "$TEST_TMP/env.copy" "RUNNER_NAME='ubuntu-krun-r1'"
-  for excluded in PAT DISTRO; do
+  for excluded in PAT DISTRO SIGNALLED; do
     assert_not_contains "$TEST_TMP/env.copy" "RUNNER_$excluded=" "RUNNER_$excluded excluded"
   done
 }
