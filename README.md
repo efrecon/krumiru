@@ -612,6 +612,8 @@ To migrate to `msb`, check the following:
 - Inside the runners: No support for docker network,
   containers run in "host" (but: inside the microVM) networking mode only.
   This is alleviated by a docker [shim][docker-sh]
+- Runner groups are looked up by name among the first 100 of the principal: give others by their identifier (`-G`).
+- A runner killed mid-job, or left by a killed [runner] script, stays registered offline until GitHub removes it.
 
 [emulation]: https://docs.podman.io/en/latest/markdown/podman-system-service.1.html
 [docker-sh]: https://github.com/efrecon/krumiru/blob/main/docker/base/docker.sh

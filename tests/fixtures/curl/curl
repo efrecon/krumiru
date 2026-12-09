@@ -2,9 +2,10 @@
 
 # Fake curl, used by the tests to resolve image digests without a registry, and
 # to request tokens and JIT configurations without GitHub. It lives in its own
-# directory, so that it is only found when a test explicitly adds it to the PATH. It records all calls in $TEST_TMP/curl.log, one line per
-# call. HEAD requests (-I) answer as a registry would for a manifest, other
-# requests as a token endpoint. FAKE_CURL_MODE selects the behaviour:
+# directory, so that it is only found when a test explicitly adds it to the
+# PATH. It records all calls in $TEST_TMP/curl.log, one line per call. HEAD
+# requests (-I) answer as a registry would for a manifest, other requests as a
+# token endpoint. FAKE_CURL_MODE selects the behaviour:
 #   ok    200 with a digest (default)
 #   auth  401 with a Bearer challenge, unless an Authorization header is given
 #   404   tag not found
