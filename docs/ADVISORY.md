@@ -21,7 +21,9 @@ So can anyone who can change an action or a dependency that a workflow runs.
 Ephemeral runners and pristine microVMs do not help: the token is what a job can take away.
 
 The first release after v0.3.4 fixes this ([#63][issue-63]).
-Runners are registered [just in time](TOKEN.md) from the host, and the PAT never reaches the microVMs.
+With the default `RUNNER_EPHEMERAL=jit`, runners are registered [just in time](TOKEN.md) from the host.
+The PAT then never reaches the microVMs.
+`RUNNER_EPHEMERAL=1` or `0`, e.g. to keep older images, still passes it to them.
 If you have run an affected release:
 
 1. Upgrade both the scripts on the host and the runner images.
