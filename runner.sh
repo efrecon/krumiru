@@ -358,9 +358,22 @@ while true; do
   RUNNER_ID="${RUNNER_LOOP_ID}-$(random_string)"
 
   # Register the runner from here, and only pass its configuration to the
-  # microVM, in place of the PAT.
-  if [ "$RUNNER_EPHEMERAL" = "jit" ] && ! jit_register "$RUNNER_ID"; then
-    error "Cannot create the JIT configuration of runner %s" "$RUNNER_NAME"
+  # microVM, in place of the PAT. Defer signals until the registration is known,
+  # so cleanup removes a runner registered while stopping.
+  if [ "$RUNNER_EPHEMERAL" = "jit" ]; then
+    SIGNALLED=
+    trap 'SIGNALLED=130' INT
+    trap 'SIGNALLED=143' TERM
+    registered=1
+    jit_register "$RUNNER_ID" || registered=0
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    if [ -n "$SIGNALLED" ]; then
+      exit "$SIGNALLED"
+    fi
+    if [ "$registered" = 0 ]; then
+      error "Cannot create the JIT configuration of runner %s" "$RUNNER_NAME"
+    fi
   fi
 
   # Terminate the runner in xx seconds, the loop then starts a new one. This

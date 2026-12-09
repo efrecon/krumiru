@@ -232,6 +232,18 @@ test_jit_term_deletes_runner() {
   assert_contains "$TEST_TMP/curl.log" "--request DELETE"
 }
 
+# A runner registered while stopping is removed, and never started.
+test_jit_term_during_registration_deletes_runner() {
+  setup_envdir
+  FAKE_CURL_JIT_DELAY=2; export FAKE_CURL_JIT_DELAY
+  start_runner -r 1
+  wait_for 20 grep -qs generate-jitconfig "$TEST_TMP/curl.log"
+  kill -TERM "$RUNNER_SH_PID"
+  wait_for 20 runner_ended
+  assert_contains "$TEST_TMP/curl.log" "--request DELETE"
+  assert_eq 0 "$(count_lines "$TEST_TMP/podman.runs")"
+}
+
 test_no_isolation_passes_pool() {
   RUNNER_ENVIRONMENT='' RUNNER_POOL=big run_runner -r 1 || { cat "$TEST_TMP/stderr" >&2; fail "runner.sh failed"; }
   assert_contains "$(run_lines)" " -P big "

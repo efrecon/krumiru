@@ -25,6 +25,7 @@
 #   .../actions/runner-groups               200 with groups Default (1) and big (7)
 #   .../actions/runners/ID (DELETE)         204
 #   .../actions/runners?name=NAME           200 with runner 41 named NAME
+# FAKE_CURL_JIT_DELAY delays the answer to JIT configuration requests, in seconds.
 # FAKE_CURL_JIT_INCOMPLETE=1 leaves the JIT configuration out of its answer.
 # FAKE_CURL_JIT_CONFLICT=1 answers the first JIT configuration request with 409,
 # as when a runner of that name exists, counted in $TEST_TMP/curl.conflicts.
@@ -106,6 +107,7 @@ if [ "$api" = 1 ]; then
   fi
   case "$method:$url" in
     POST:*/actions/runners/generate-jitconfig)
+      sleep "${FAKE_CURL_JIT_DELAY:-0}"
       if [ -n "${FAKE_CURL_JIT_CONFLICT:-}" ] && ! [ -f "$FAKE_DIR/curl.conflicts" ]; then
         printf '1\n' > "$FAKE_DIR/curl.conflicts"
         printf '{"message":"Already exists"}\n409'
