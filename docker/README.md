@@ -46,7 +46,7 @@ docker build -f docker/orchestrator.dockerfile -t krumiru .
 
   [orchestrator]: ../orchestrator.sh
   [runner]: ../runner.sh
-  [container]: ../README.md#in-a-container
+  [container]: ../docs/INSTALL.md#in-a-container
   [compose]: ../compose.yml
   [workflow]: ../.github/workflows/orchestrator.yml
 
