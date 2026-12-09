@@ -98,7 +98,8 @@ docker run -d --device /dev/kvm -v msb:/var/lib/microsandbox \
 - `msb` keeps its cache of runner images in `/var/lib/microsandbox`.
   Keep it on a volume, or the large runner image is pulled again at every start.
 - When the container stops, each runner gets `KRUMIRU_MSB_STOP_TIMEOUT` seconds (default `10`) to stop.
-  It is then removed from GitHub.
+  The [runner] script then removes it from GitHub.
+  With `RUNNER_EPHEMERAL=1` or `0`, the runner must unregister itself within that time.
   Give the container more than Docker's default 10 seconds, or runners stay registered at GitHub.
   Use e.g. `docker stop -t 120`, or `stop_grace_period` in compose.
 - Directories given to `-M` are paths inside the container.
