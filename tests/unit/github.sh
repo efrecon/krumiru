@@ -147,3 +147,11 @@ test_github_jitconfig_replaces_existing_runner() {
   assert_contains "$TEST_TMP/curl.log" "https://api.github.com/repos/o/r/actions/runners/41"
   assert_eq 2 "$(grep -c -- '--request POST' "$TEST_TMP/curl.log")"
 }
+
+# An answer without the configuration fails, rather than print nothing.
+test_github_jitconfig_incomplete_answer() {
+  setup_github
+  FAKE_CURL_JIT_INCOMPLETE=1; export FAKE_CURL_JIT_INCOMPLETE
+  if github_jitconfig n l 1 w >"$TEST_TMP/out"; then fail "incomplete answers should fail"; fi
+  assert_eq "" "$(cat "$TEST_TMP/out")"
+}

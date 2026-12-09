@@ -183,9 +183,13 @@ github_jitconfig() {
     return 1
   fi
   # Fail, rather than print null, when the answer misses a field.
+  _gj_status=0
   printf %s "$_gh_body" |
-    jq -er 'select(.runner.id and .encoded_jit_config) | "\(.runner.id) \(.encoded_jit_config)"'
-  unset _gj_data _gj_out _gh_status _gh_body
+    jq -er 'select(.runner.id and .encoded_jit_config) | "\(.runner.id) \(.encoded_jit_config)"' ||
+    _gj_status=$?
+  set -- "$_gj_status"
+  unset _gj_data _gj_out _gj_status _gh_status _gh_body
+  return "$1"
 }
 
 # Print the identifier of the runner named $1. Fail when there is none.

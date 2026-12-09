@@ -25,6 +25,7 @@
 #   .../actions/runner-groups               200 with groups Default (1) and big (7)
 #   .../actions/runners/ID (DELETE)         204
 #   .../actions/runners?name=NAME           200 with runner 41 named NAME
+# FAKE_CURL_JIT_INCOMPLETE=1 leaves the JIT configuration out of its answer.
 # FAKE_CURL_JIT_CONFLICT=1 answers the first JIT configuration request with 409,
 # as when a runner of that name exists, counted in $TEST_TMP/curl.conflicts.
 # FAKE_CURL_API_STATUS replaces the status of all of them, with an error
@@ -108,6 +109,10 @@ if [ "$api" = 1 ]; then
       if [ -n "${FAKE_CURL_JIT_CONFLICT:-}" ] && ! [ -f "$FAKE_DIR/curl.conflicts" ]; then
         printf '1\n' > "$FAKE_DIR/curl.conflicts"
         printf '{"message":"Already exists"}\n409'
+        exit 0
+      fi
+      if [ -n "${FAKE_CURL_JIT_INCOMPLETE:-}" ]; then
+        printf '{"runner":{"id":%s,"name":"fake"}}\n201' "${FAKE_CURL_RUNNER_ID:-42}"
         exit 0
       fi
       printf '{"runner":{"id":%s,"name":"fake"},"encoded_jit_config":"ZmFrZWppdA=="}\n201' \
