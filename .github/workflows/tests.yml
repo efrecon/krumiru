@@ -103,7 +103,7 @@ jobs:
       - name: Host tests (sh)
         shell: bash
         run: |
-          sh tests/run.sh tests/unit/common.sh tests/unit/env.sh tests/unit/image.sh tests/unit/microvm.sh tests/unit/mount.sh tests/unit/pool.sh tests/unit/timer.sh tests/unit/vm.sh tests/unit/install.sh smoke |
+          sh tests/run.sh tests/unit/common.sh tests/unit/env.sh tests/unit/github.sh tests/unit/image.sh tests/unit/microvm.sh tests/unit/mount.sh tests/unit/pool.sh tests/unit/timer.sh tests/unit/vm.sh tests/unit/install.sh smoke |
             .github/workflows/helpers/tap.sh -t macos
 
   # The ruleset of main requires a single check called tests: it passes only
