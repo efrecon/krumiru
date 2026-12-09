@@ -71,7 +71,8 @@ while variables starting with `RUNNER_` will affect the behaviour of each [runne
 - container-like experience: microVMs boot quickly.
 - No special network configuration
 - Ephemeral runners, i.e. will start from a pristine "empty" state at each run.
-- Secrets isolation to avoid leaking to workflows.
+- The access token never reaches the microVMs: runners are registered [just in time](#github-token) from the host,
+  see the [security advisory](#security-advisory) for earlier releases.
 - Run on amd64 and arm64 platforms, probably able to run on macOS with [msb].
 - Standard "medium-sized" base OS installations (node, python, PowerShell, dev tools, etc.)
 - Run on top of any OCI image -- base "OS" separated from runner installation.
@@ -99,6 +100,44 @@ while variables starting with `RUNNER_` will affect the behaviour of each [runne
 [releases]: https://github.com/efrecon/krumiru/releases
 [packages]: https://github.com/efrecon?tab=packages&repo_name=krumiru
 [gh-runner]: https://github.com/actions/runner
+
+
+## Security Advisory
+
+**All releases up to and including v0.3.4 expose the access token (PAT) to the jobs that run on the runners.**
+This includes the releases published as `gh-runner-krunvm`.
+Exploiting this requires a bad actor: a workflow, or more likely an action or a dependency used in a workflow,
+that runs malicious code on one of your runners.
+Workflows that only run code you trust cannot leak the token.
+
+In these releases, the [runner] script passes the PAT to each microVM,
+whose [entrypoint] uses it to request a registration token at start, and a remove token at the end.
+Jobs have password-less `sudo` in the microVM, as on GitHub runners.
+Code run by a job can therefore read the PAT,
+e.g. from the memory of the entrypoint, or from the process table when the remove token is requested.
+With `-I` (no isolation), the PAT is even on the command line of the entrypoint.
+The PAT stays valid after the microVM is gone, until it expires or is revoked.
+Depending on the [scope](#github-token), whoever holds it can register their own runners, remove yours,
+or, for a repository, change its settings.
+
+Anyone who can push a workflow, or change an action or a dependency that a workflow runs,
+can target your runners through their labels.
+Ephemeral runners and pristine microVMs do not help: the token is what a job can take away.
+
+The first release after v0.3.4 fixes this ([#63][issue-63]):
+runners are registered [just in time](#github-token) from the host, and the PAT never reaches the microVMs.
+If you have run an affected release:
+
+1. Upgrade both the scripts on the host and the runner images,
+   see [Runners are registered just in time](#runners-are-registered-just-in-time).
+1. Rotate the PAT, and give the new one an expiry date and the narrowest [permissions](#github-token).
+1. Check the runners and the settings of the repository, organisation or enterprise for changes you did not make.
+1. Restrict the actions that workflows can use, e.g. to verified creators, and pin them to a commit SHA.
+
+Until you can upgrade, limit who can push workflows, and only use actions you trust.
+
+  [entrypoint]: https://github.com/efrecon/krumiru/blob/main/docker/runner/entrypoint.sh
+  [issue-63]: https://github.com/efrecon/krumiru/issues/63
 
 
 ## Installation
@@ -196,8 +235,8 @@ docker run -d --device /dev/kvm -v msb:/var/lib/microsandbox \
 
 - `msb` keeps its cache of runner images in `/var/lib/microsandbox`:
   keep it on a volume, or the large runner image is pulled again at every start.
-- Stopping the container gives each runner `KRUMIRU_MSB_STOP_TIMEOUT` seconds (default `10`)
-  to unregister from GitHub.
+- Stopping the container gives each runner `KRUMIRU_MSB_STOP_TIMEOUT` seconds (default `10`) to stop,
+  before it is removed from GitHub.
   Give the container more time than Docker's default 10 seconds, e.g. `docker stop -t 120`
   or `stop_grace_period` in compose, or runners are left registered at GitHub.
 - Directories given to `-M` are paths inside the container: mount them from the host into the container first.
@@ -325,7 +364,6 @@ It has no option: set it in the environment or a [configuration file][config-fil
 
 [pat]: https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens
 [jit]: https://docs.github.com/en/rest/actions/self-hosted-runners#create-configuration-for-a-just-in-time-runner-for-a-repository
-[entrypoint]: https://github.com/efrecon/krumiru/blob/main/docker/runner/entrypoint.sh
 [register]: https://docs.github.com/en/rest/actions/self-hosted-runners#create-a-registration-token-for-a-repository
 [remove]: https://docs.github.com/en/rest/actions/self-hosted-runners#create-a-remove-token-for-a-repository
 
@@ -430,7 +468,8 @@ Loops of all pools are started one after the other, in the order of the pools.
   Pools that run different tags of the same repository can remove each other's images, which are then pulled again.
   Images in use are never removed.
   Increase `RUNNER_KEEP` for these pools, or use different repositories.
-- The pool label is added by the `entrypoint.sh` of the runner images,
+- The pool label is added by the [runner] script, which registers runners [just in time](#github-token).
+  With `RUNNER_EPHEMERAL` set to `1` or `0`, it is added by the `entrypoint.sh` of the runner images,
   starting with the images built from the version that introduced pools.
   Older images ignore it, unless `-I` is used, where they fail on the unknown `-P` option.
 
@@ -584,7 +623,7 @@ The [orchestrator] creates as many loops of ephemeral runners as requested, in o
 These loops are implemented as part of the [runner.sh][runner] script:
 the script will create a microVM based on the default image (see below), memory and vCPU requirement.
 It will then start that microVM using `msb`, `krunvm` or `podman`
-and the VM will start an (ephemeral) GitHub [runner][self].
+and the VM will start an ephemeral GitHub [runner][self], registered just in time by the [runner] script.
 As soon as a job has been executed on that runner, the microVM will end and a new will be created.
 
 The OCI image is built in two parts:
@@ -642,8 +681,9 @@ Once the runner is configured, a token file is written to the directory that is 
 It holds a marker for JIT runners, and the registration token otherwise.
 This is used during initial synchronisation,
 to avoid starting up several runners at the same time from the main orchestrator loop.
-The token files are automatically removed as soon as the runner is up,
-they are also protected so that the `runner` user cannot read their content.
+The orchestrator removes the token file once it has seen it, and the entrypoint when the runner stops.
+Jobs can read the file, as everything else in the microVM.
+This is why it holds no secret for JIT runners.
 
   [dockerfile-fedora]: https://github.com/efrecon/krumiru/blob/main/docker/base.fedora.dockerfile
   [dockerfile-ubuntu]: https://github.com/efrecon/krumiru/blob/main/docker/base.ubuntu.dockerfile
