@@ -96,6 +96,7 @@ To migrate to `msb`, check the following.
   Relative host directories that exist are made absolute.
   Any other source that is not an absolute path is a named `msb` volume, and a warning is logged.
   For example, `cache` is a volume when there is no `./cache`.
+  With `kind=disk`, a bare word such as `cache` always names a disk volume, without a warning.
 - **Images**: `msb` keeps its own image cache, so the first run pulls the runner image again.
   Clean it with `msb image prune`, not through `podman`.
   `msb` never refreshes a tag it already has in its cache.
