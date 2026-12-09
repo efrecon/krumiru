@@ -10,6 +10,7 @@ The environment takes precedence over the files, and options over both.
 Variables read from the files are exported, so the [runner] loops see them too.
 Secrets are an exception, wherever they come from: `RUNNER_PAT`, `RUNNER_TOKEN` and `RUNNER_SECRET`.
 Only the [runner] loops get them, not the other commands the scripts run, e.g. `podman` or `msb`.
+With `-I` (no isolation), they are options of the entrypoint, so they appear on the command line of the runtime.
 
 Files contain `KEY=VALUE` lines, with optional `export`, quotes and `#` comments.
 Values are never evaluated: `$HOME` stays `$HOME`.
