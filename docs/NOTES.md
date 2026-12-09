@@ -4,7 +4,7 @@
 
 ### Installation
 
-To install [krunvm] on Fedora, do as per the [instructions].
+To install [krunvm] on Fedora, follow its [instructions].
 
   [krunvm]: https://github.com/containers/krunvm
   [instructions]: https://github.com/containers/krunvm?tab=readme-ov-file#fedora
@@ -12,15 +12,14 @@ To install [krunvm] on Fedora, do as per the [instructions].
 ### Running
 
 Running requires [adding] `buildah unshare` in front of all examples.
-Calling the `create` command will describe that.
+The `create` command explains why.
 
-It is possible to create micro VMs from any OCI image, e.g. ubuntu,
-but running `docker` within them will not be possible.
-Instead, better focus on Fedora images and `podman`, which provides a `docker` emulation layer.
+krunvm creates micro VMs from any OCI image, e.g. ubuntu, but `docker` cannot run in them.
+Prefer Fedora images and `podman`, which emulates `docker`.
 
-To prepare a VM from the `fedora` image, run the following command.
-1024M of memory is required in order to be able to run `dnf` and install stuff.
-It is also possible to map ports using the `-p` option.
+The following command prepares a VM from the `fedora` image.
+`dnf` needs 1024M of memory to install packages.
+The `-p` option maps ports.
 
 ```bash
 buildah unshare \
@@ -31,11 +30,10 @@ buildah unshare \
     -v /home/emmanuel/tmp:/efr_tmp
 ```
 
-To run a micro VM based on the one prepared above, run the following command.
-`fedora` is the name from the command above.
-Specifying `/bin/bash` provides some sort of a decent prompt (the default is run `/bin/sh`).
-While it is possible to change the number of vCPUs or memory when `start`ing, it will not be possible to map ports.
-This can only be made at creation.
+The following command runs a micro VM from the one prepared above, called `fedora`.
+`/bin/bash` gives a decent prompt, the default is `/bin/sh`.
+`start` can change the number of vCPUs or the memory, but not map ports.
+Ports can only be mapped at creation.
 
 ```bash
 buildah unshare \
@@ -44,27 +42,26 @@ buildah unshare \
 ```
 
 A micro VM is like a container.
-As soon as the process that was requested to be started, e.g. `/bin/bash` ends, the micro VM ends.
+It ends as soon as its process ends, e.g. `/bin/bash`.
 
   [adding]: https://aur.archlinux.org/packages/krunvm-git
 
 ### Podman
 
-At the Fedora prompt, inside a running micro VM, install `podman` with the following command:
+At the Fedora prompt, inside a running micro VM, install `podman`:
 
 ```bash
 dnf -y install podman
 ```
 
-In order to be able to create containers, it is necessary to [edit] the `/etc/containers/containers.conf` file
-and give it the following content:
+To create containers, [edit] `/etc/containers/containers.conf` and give it the following content:
 
 ```ini
 [containers]
 netns="host"
 ```
 
-Once done, you can create a container using the `podman` CLI, e.g.
+You can then create containers with the `podman` CLI, e.g.
 
 ```bash
 podman run hello-world
@@ -76,64 +73,58 @@ podman run hello-world
 
 ### Docker Images
 
-The [project] makes available a number of docker [images].
-However, these contain docker-in-docker, which will not work in micro VMs.
+The [project] publishes several docker [images].
+They contain docker-in-docker, which does not work in micro VMs.
 
-Note that while these images have `podman` installed, there are packages missing,
-meaning that running `podman info` will fail.
-Since `podman` usually works better in Fedora, using it as a base for the runners is probably a better bet.
+These images have `podman` installed, but miss packages: `podman info` fails.
+`podman` usually works better on Fedora, which is probably a better base for the runners.
 
   [project]: https://github.com/myoung34/docker-github-actions-runner
   [images]: https://hub.docker.com/r/myoung34/github-runner
 
 #### Base Image
 
-The images are built out of a [base] (Debian-derivative) image.
-The GitHub workflow will automatically change the `FROM` image to build them on top of Debian or Ubuntu.
-The base image contains a number of software, worth mentioning:
+The images are built from a [base] image, derived from Debian.
+The GitHub workflow changes the `FROM` image to build them on top of Debian or Ubuntu.
+The base image contains, among others:
 
-- `git` is installed at its latest version possible, together with LFS.
-- The `aws-cli` is downloaded as a `zip` (meaning `unzip` needs to be present).
-- The entire `docker` is installed and `docker-compose` is manually alias to running the `compose` plugin
-  with the `--compatibility` flag turned on.
-- `podman`, `buildah` and `skopeo` are installed
-- The `gh` (GitHub) CLI is installed at its latest version
-- `yq`
-- PowerShell (`pwsh`), at its latest version
+- `git` at its latest version, with LFS.
+- The `aws-cli`, downloaded as a `zip`, so `unzip` must be present.
+- The entire `docker`.
+  `docker-compose` is an alias to the `compose` plugin with the `--compatibility` flag.
+- `podman`, `buildah` and `skopeo`.
+- The `gh` (GitHub) CLI, at its latest version.
+- `yq`.
+- PowerShell (`pwsh`), at its latest version.
 
-And the image arranges for a user called `runner` to be present and to be able to `sudo`.
-The user is also made part of the `docker` group (so that it can create containers)
+The image creates a `runner` user that can `sudo`.
+The user is a member of the `docker` group, so it can create containers.
 
   [base]: https://github.com/myoung34/docker-github-actions-runner/blob/master/Dockerfile.base
 
 #### Main Image
 
-The [main] image will add the runner and the various scripts from the project.
-It finishes by running the [entrypoint] which will prepare stuff and finally run the runner (sic).
-In most cases, the runner will be run as the `runner` user.
+The [main] image adds the runner and the scripts of the project.
+It ends by running the [entrypoint], which prepares the environment and runs the runner.
+In most cases, the runner runs as the `runner` user.
 
   [main]: https://github.com/myoung34/docker-github-actions-runner/blob/master/Dockerfile
   [entrypoint]: https://github.com/myoung34/docker-github-actions-runner/blob/master/entrypoint.sh
 
 ## Organisation of the GitHub Runners
 
-The logged in user is called `runner`.
-User id `1001`, group `127`.
-The main group of the user is the `docker` group.
-Home directory is `/home/runner`.
-Under that directory is a directory called `work`,
-the working directory under which repositories are checked out (by default).
+The logged in user is called `runner`, with user id `1001` and group `127`.
+Its main group is `docker`.
+Its home directory is `/home/runner`.
+Repositories are checked out under its `work` directory by default.
 
-Directly under the home directory of the `runner` user, there is a directory called `runners`.
-It contains `tgz` files named after the version number of the runners that have existed on the machine,
-e.g. `2.313.0.tgz`.
-It also contains directories named after the version number and containing all the installation files, e.g. `2.313.0`.
-Under these directories are the shell scripts to configure and run, e.g. `config.sh` and `run.sh`,
-but also a number of hidden files, all starting with a dot `.` containing the configuration
-(also live configuration of the runner).
-For example, `.runner` seems to contain part of the configuration and `.path` and `.env` being the files
-that seed (or are) the files pointed at by the `GITHUB_PATH` and `GITHUB_ENV` environment variables.
+The home directory also holds a `runners` directory.
+It contains a `tgz` file per runner version that has existed on the machine, e.g. `2.313.0.tgz`.
+It also contains a directory per version with the installation files, e.g. `2.313.0`.
+These hold the scripts to configure and run the runner, e.g. `config.sh` and `run.sh`.
+They also hold hidden files with the configuration, including the live configuration of the runner.
+For example, `.runner` seems to hold part of the configuration.
+`.path` and `.env` seed, or are, the files that `GITHUB_PATH` and `GITHUB_ENV` point to.
 
-The hosted tool cache is at `/opt/hostedtoolcache`.
-It is owned by the `runner:docker` user:group pair.
-There is also a `/opt/actionarchivecache`, same user:group pair.
+The hosted tool cache is at `/opt/hostedtoolcache`, owned by `runner:docker`.
+`/opt/actionarchivecache` has the same owner.
