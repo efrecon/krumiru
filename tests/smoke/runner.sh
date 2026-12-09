@@ -237,6 +237,14 @@ test_no_isolation_passes_pool() {
   assert_contains "$(run_lines)" " -P big "
 }
 
+# Before any request to GitHub, which would go to a path without a principal.
+test_rejects_invalid_scope() {
+  if run_runner -s user -r 1; then fail "runner.sh should reject an invalid scope"; fi
+  assert_contains "$TEST_TMP/stderr" "Invalid scope 'user'"
+  assert_no_file "$TEST_TMP/curl.log"
+  assert_eq 0 "$(count_lines "$TEST_TMP/podman.runs")"
+}
+
 test_rejects_invalid_pool() {
   if RUNNER_POOL=Big run_runner -r 1; then fail "runner.sh should reject an invalid pool name"; fi
   assert_contains "$TEST_TMP/stderr" "Invalid pool name 'Big'"

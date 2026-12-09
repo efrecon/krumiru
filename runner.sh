@@ -236,6 +236,10 @@ fi
 if glob_match "$RUNNER_POOL" '*[!abcdefghijklmnopqrstuvwxyz0123456789]*'; then
   error "Invalid pool name '%s', only lowercase letters and digits are allowed" "$RUNNER_POOL"
 fi
+# Same prefixes as the entrypoint, and lib/github.sh for JIT runners.
+if ! glob_match "$(to_lower "$RUNNER_SCOPE")" 'rep*' 'org*' 'ent*'; then
+  error "Invalid scope '%s', must be repo, org or enterprise" "$RUNNER_SCOPE"
+fi
 if ! mode=$(ephemeral_mode "$RUNNER_EPHEMERAL"); then
   error "Invalid RUNNER_EPHEMERAL '%s', must be jit, true or false" "$RUNNER_EPHEMERAL"
 fi
