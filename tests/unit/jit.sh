@@ -81,6 +81,10 @@ test_jit_register_and_delete() {
   assert_eq ZmFrZWppdA== "$RUNNER_TOKEN"
   assert_eq 42 "$KRUMIRU_JIT_ID"
   assert_contains "$TEST_TMP/curl.data" '"work_folder":"/_work/ubuntu-krun-0-abc/work"'
+  RUNNER_WORKDIR=/scratch/
+  jit_register 0-def
+  assert_contains "$TEST_TMP/curl.data" '"work_folder":"/scratch/work"' "as the entrypoint creates it"
+  unset RUNNER_WORKDIR
   jit_delete
   assert_eq "" "$KRUMIRU_JIT_ID"
   assert_contains "$TEST_TMP/curl.log" "--request DELETE"

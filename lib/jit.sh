@@ -6,9 +6,10 @@
 #
 # This module shares its variables with runner.sh, and only works when sourced
 # by it, once they are set: it reads RUNNER_IMAGE, RUNNER_LABELS, RUNNER_POOL,
-# RUNNER_GROUP and RUNNER_TOKEN, and sets RUNNER_DISTRO. jit_register sets
-# RUNNER_NAME and RUNNER_TOKEN for lib/vm.sh. jit_register and jit_delete must
-# run in the main shell, never in $(...): they keep the runner they registered.
+# RUNNER_GROUP, RUNNER_TOKEN and RUNNER_WORKDIR, if any, and sets RUNNER_DISTRO.
+# jit_register sets RUNNER_NAME and RUNNER_TOKEN for lib/vm.sh. jit_register and
+# jit_delete must run in the main shell, never in $(...): they keep the runner
+# they registered.
 
 # Shell sanity. Stop on errors and undefined variables.
 set -eu
@@ -77,13 +78,14 @@ jit_init() {
 jit_register() {
   RUNNER_NAME="${RUNNER_DISTRO:+"${RUNNER_DISTRO}-"}krun-$1"
   verbose "Registering $RUNNER_SCOPE runner '$RUNNER_NAME' for $RUNNER_PRINCIPAL"
-  if ! _jr_out=$(github_jitconfig "$RUNNER_NAME" "$KRUMIRU_JIT_LABELS" "$KRUMIRU_JIT_GROUP" "/_work/${RUNNER_NAME}/work"); then
-    unset _jr_out
+  _jr_work=${RUNNER_WORKDIR:-"/_work/${RUNNER_NAME}"}
+  if ! _jr_out=$(github_jitconfig "$RUNNER_NAME" "$KRUMIRU_JIT_LABELS" "$KRUMIRU_JIT_GROUP" "${_jr_work%/}/work"); then
+    unset _jr_out _jr_work
     return 1
   fi
   KRUMIRU_JIT_ID=${_jr_out%% *}
   RUNNER_TOKEN=${_jr_out#* }
-  unset _jr_out
+  unset _jr_out _jr_work
 }
 
 # Remove the runner of the last microVM from GitHub, when it never got a job.
