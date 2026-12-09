@@ -24,7 +24,8 @@
 #   .../actions/runner-groups               200 with groups Default (1) and big (7)
 #   .../actions/runners/ID (DELETE)         204
 # FAKE_CURL_API_STATUS replaces the status of all of them, with an error
-# message. Their stdin, i.e. the headers given with --header @-, is appended to
+# message. FAKE_CURL_API_FAILS=N answers the first N of them with 503 instead,
+# counted in $TEST_TMP/curl.fails. Their stdin, i.e. the headers given with --header @-, is appended to
 # $TEST_TMP/curl.stdin, and their body (--data) to $TEST_TMP/curl.data.
 
 # Shell sanity. Stop on errors and undefined variables.
@@ -86,6 +87,14 @@ for arg; do
   prev=$arg
 done
 if [ "$api" = 1 ]; then
+  if [ -n "${FAKE_CURL_API_FAILS:-}" ]; then
+    fails=$(( $(cat "$FAKE_DIR/curl.fails" 2>/dev/null || printf 0) + 1 ))
+    printf '%s\n' "$fails" > "$FAKE_DIR/curl.fails"
+    if [ "$fails" -le "$FAKE_CURL_API_FAILS" ]; then
+      printf '{"message":"Fake unavailable"}\n503'
+      exit 0
+    fi
+  fi
   if [ -n "${FAKE_CURL_API_STATUS:-}" ]; then
     printf '{"message":"Fake error"}\n%s' "$FAKE_CURL_API_STATUS"
     exit 0

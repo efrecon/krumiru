@@ -108,3 +108,31 @@ test_github_runner_delete() {
     fail "other errors should fail"
   fi
 }
+
+# Rate limits and server errors are retried, until the last attempt.
+test_github_retries_transient_errors() {
+  setup_github
+  FAKE_CURL_API_FAILS=2; export FAKE_CURL_API_FAILS
+  assert_eq "42 ZmFrZWppdA==" "$(github_jitconfig n l 1 w 2>"$TEST_TMP/stderr")"
+  assert_eq 3 "$(count_lines "$TEST_TMP/curl.log")"
+  assert_contains "$TEST_TMP/stderr" "failed (503), retrying"
+  rm -f "$TEST_TMP/curl.fails" "$TEST_TMP/curl.log"
+  KRUMIRU_GITHUB_RETRIES=2
+  if github_jitconfig n l 1 w 2>"$TEST_TMP/stderr"; then fail "the last answer should fail"; fi
+  assert_eq 2 "$(count_lines "$TEST_TMP/curl.log")"
+  assert_contains "$TEST_TMP/stderr" "GitHub API answered 503: Fake unavailable"
+}
+
+# Network errors are retried, other errors from GitHub are not.
+test_github_retries_network_errors_only() {
+  setup_github
+  KRUMIRU_GITHUB_RETRIES=3
+  FAKE_CURL_MODE=fail; export FAKE_CURL_MODE
+  if github_jitconfig n l 1 w 2>/dev/null; then fail "network errors should fail"; fi
+  assert_eq 3 "$(count_lines "$TEST_TMP/curl.log")"
+  unset FAKE_CURL_MODE
+  rm -f "$TEST_TMP/curl.log"
+  FAKE_CURL_API_STATUS=422; export FAKE_CURL_API_STATUS
+  if github_jitconfig n l 1 w 2>/dev/null; then fail "errors from GitHub should fail"; fi
+  assert_eq 1 "$(count_lines "$TEST_TMP/curl.log")"
+}

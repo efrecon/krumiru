@@ -18,6 +18,13 @@ if set -o | grep -q 'pipefail'; then set -o pipefail; fi
 # included.
 : "${KRUMIRU_GITHUB_TIMEOUT:="30"}"
 
+# Number of attempts at each request to the GitHub API. Only network errors,
+# rate limits (429) and server errors (5xx) are retried.
+: "${KRUMIRU_GITHUB_RETRIES:="5"}"
+
+# Seconds to wait before the first retry, doubled at each retry.
+: "${KRUMIRU_GITHUB_BACKOFF:="2"}"
+
 
 # Print the root URL of the API: api.github.com, or /api/v3 at GitHub
 # Enterprise Server.
@@ -43,7 +50,7 @@ github_base() {
 # if any. Print the body of the answer, then its HTTP status on the last line.
 # Fail on network errors only. The PAT goes through stdin, so it stays out of
 # the process table.
-_github_request() {
+_github_curl() {
   set -- \
     --silent \
     --show-error \
@@ -58,6 +65,34 @@ _github_request() {
     "$(github_api_url)/$2" \
     ${3:+"--data"} ${3:+"$3"}
   printf 'Authorization: Bearer %s\n' "$RUNNER_PAT" | curl "$@"
+}
+
+# Send a request as _github_curl does, with the same arguments, and print its
+# answer. Retry transient failures with an exponential backoff: a runner loop
+# should not end on a hiccup. Fail when the last attempt is a network error.
+_github_request() {
+  _gr_try=1
+  _gr_wait=$KRUMIRU_GITHUB_BACKOFF
+  while true; do
+    if _gr_out=$(_github_curl "$@"); then
+      _gr_status=${_gr_out##*"$KRUMIRU_NL"}
+      if ! glob_match "$_gr_status" '429' '5??' || [ "$_gr_try" -ge "$KRUMIRU_GITHUB_RETRIES" ]; then
+        printf '%s\n' "$_gr_out"
+        unset _gr_try _gr_wait _gr_out _gr_status
+        return 0
+      fi
+    else
+      _gr_status="network error"
+      if [ "$_gr_try" -ge "$KRUMIRU_GITHUB_RETRIES" ]; then
+        unset _gr_try _gr_wait _gr_out _gr_status
+        return 1
+      fi
+    fi
+    warn "GitHub API %s %s failed (%s), retrying in %ss" "$1" "$2" "$_gr_status" "$_gr_wait"
+    sleep "$_gr_wait"
+    _gr_wait=$(( _gr_wait * 2 ))
+    _gr_try=$(( _gr_try + 1 ))
+  done
 }
 
 # Split the output of _github_request, $1, into _gh_body and _gh_status. Warn

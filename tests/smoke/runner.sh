@@ -33,6 +33,7 @@ run_runner() {
     FAKE_VM_MODE="${FAKE_VM_MODE:-ok}" \
     FAKE_PODMAN_STOP_STATUS="${FAKE_PODMAN_STOP_STATUS:-0}" \
     FAKE_CURL_API_STATUS="${FAKE_CURL_API_STATUS:-}" \
+    FAKE_CURL_API_FAILS="${FAKE_CURL_API_FAILS:-}" \
       "$REPO_ROOTDIR/runner.sh" -v "$@" \
         > "$TEST_TMP/stdout" 2> "$TEST_TMP/stderr"
 }
@@ -210,6 +211,14 @@ test_jit_registration_failure_ends_loop() {
   if FAKE_CURL_API_STATUS=403 run_runner -r 1; then fail "runner.sh should fail without a JIT configuration"; fi
   assert_contains "$TEST_TMP/stderr" "GitHub API answered 403: Fake error"
   assert_eq 0 "$(count_lines "$TEST_TMP/podman.runs")"
+}
+
+# A transient failure of GitHub does not end the loop.
+test_jit_registration_retries() {
+  setup_envdir
+  FAKE_CURL_API_FAILS=1 run_runner -r 1 || { cat "$TEST_TMP/stderr" >&2; fail "runner.sh failed"; }
+  assert_contains "$TEST_TMP/stderr" "failed (503), retrying"
+  assert_eq 1 "$(count_lines "$TEST_TMP/podman.runs")"
 }
 
 # A runner stopped before it got a job, e.g. at the end of its lifetime or when
