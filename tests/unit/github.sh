@@ -136,3 +136,14 @@ test_github_retries_network_errors_only() {
   if github_jitconfig n l 1 w 2>/dev/null; then fail "errors from GitHub should fail"; fi
   assert_eq 1 "$(count_lines "$TEST_TMP/curl.log")"
 }
+
+# A runner left by an attempt which answer was lost is replaced, once.
+test_github_jitconfig_replaces_existing_runner() {
+  setup_github
+  FAKE_CURL_JIT_CONFLICT=1; export FAKE_CURL_JIT_CONFLICT
+  assert_eq "42 ZmFrZWppdA==" "$(github_jitconfig n l 1 w 2>"$TEST_TMP/stderr")"
+  assert_contains "$TEST_TMP/stderr" "Runner n already exists at GitHub, replacing it"
+  assert_contains "$TEST_TMP/curl.log" "https://api.github.com/repos/o/r/actions/runners?name=n"
+  assert_contains "$TEST_TMP/curl.log" "https://api.github.com/repos/o/r/actions/runners/41"
+  assert_eq 2 "$(grep -c -- '--request POST' "$TEST_TMP/curl.log")"
+}

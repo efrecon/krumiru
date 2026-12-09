@@ -24,6 +24,9 @@
 #                                           ZmFrZWppdA==
 #   .../actions/runner-groups               200 with groups Default (1) and big (7)
 #   .../actions/runners/ID (DELETE)         204
+#   .../actions/runners?name=NAME           200 with runner 41 named NAME
+# FAKE_CURL_JIT_CONFLICT=1 answers the first JIT configuration request with 409,
+# as when a runner of that name exists, counted in $TEST_TMP/curl.conflicts.
 # FAKE_CURL_API_STATUS replaces the status of all of them, with an error
 # message. FAKE_CURL_API_FAILS=N answers the first N of them with 503 instead,
 # counted in $TEST_TMP/curl.fails. Their stdin, i.e. the headers given with --header @-, is appended to
@@ -102,10 +105,17 @@ if [ "$api" = 1 ]; then
   fi
   case "$method:$url" in
     POST:*/actions/runners/generate-jitconfig)
+      if [ -n "${FAKE_CURL_JIT_CONFLICT:-}" ] && ! [ -f "$FAKE_DIR/curl.conflicts" ]; then
+        printf '1\n' > "$FAKE_DIR/curl.conflicts"
+        printf '{"message":"Already exists"}\n409'
+        exit 0
+      fi
       printf '{"runner":{"id":%s,"name":"fake"},"encoded_jit_config":"ZmFrZWppdA=="}\n201' \
         "${FAKE_CURL_RUNNER_ID:-42}";;
     GET:*/actions/runner-groups*)
       printf '{"total_count":2,"runner_groups":[{"id":1,"name":"Default"},{"id":7,"name":"big"}]}\n200';;
+    GET:*/actions/runners\?name=*)
+      printf '{"total_count":1,"runners":[{"id":41,"name":"%s"}]}\n200' "${url##*name=}";;
     DELETE:*/actions/runners/*)
       printf '\n204';;
     *)

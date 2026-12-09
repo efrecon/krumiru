@@ -166,6 +166,18 @@ github_jitconfig() {
     unset _gj_data _gj_out
     return 1
   }
+  # A runner already has this name, e.g. created by an attempt which answer was
+  # lost before a retry: replace it, once.
+  if [ "${_gj_out##*"$KRUMIRU_NL"}" = 409 ]; then
+    warn "Runner %s already exists at GitHub, replacing it" "$1"
+    if _gj_id=$(github_runner_id "$1") && github_runner_delete "$_gj_id"; then
+      _gj_out=$(_github_request POST "$(github_base)/actions/runners/generate-jitconfig" "$_gj_data") || {
+        unset _gj_data _gj_out _gj_id
+        return 1
+      }
+    fi
+    unset _gj_id
+  fi
   if ! _github_answer "$_gj_out" 201; then
     unset _gj_data _gj_out _gh_status _gh_body
     return 1
@@ -174,6 +186,28 @@ github_jitconfig() {
   printf %s "$_gh_body" |
     jq -er 'select(.runner.id and .encoded_jit_config) | "\(.runner.id) \(.encoded_jit_config)"'
   unset _gj_data _gj_out _gh_status _gh_body
+}
+
+# Print the identifier of the runner named $1. Fail when there is none.
+github_runner_id() {
+  _gri_out=$(_github_request GET "$(github_base)/actions/runners?name=$1") || {
+    unset _gri_out
+    return 1
+  }
+  if ! _github_answer "$_gri_out" 200; then
+    unset _gri_out _gh_status _gh_body
+    return 1
+  fi
+  _gri_id=$(printf %s "$_gh_body" |
+              jq -r --arg name "$1" 'first(.runners[]? | select(.name == $name) | .id) // empty')
+  unset _gri_out _gh_status _gh_body
+  if [ -z "$_gri_id" ]; then
+    warn "No runner named %s at %s" "$1" "$RUNNER_PRINCIPAL"
+    unset _gri_id
+    return 1
+  fi
+  printf '%s\n' "$_gri_id"
+  unset _gri_id
 }
 
 # Remove the runner which identifier is $1 from GitHub. A runner already gone,
