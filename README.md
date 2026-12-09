@@ -513,7 +513,8 @@ When upgrading, check the following.
 
 - **Images**: the [runner] script needs runner images with the new [entrypoint], which runs JIT runners.
   Pull the latest images, and rebuild custom images.
-  To keep older images, set `RUNNER_EPHEMERAL=1`.
+  To keep older images, set `RUNNER_EPHEMERAL=1`, with isolation only:
+  without it (`-I`), older entrypoints cannot parse the `-e 1` they receive.
 - **Names and labels**: the distribution comes from the name of the image, e.g. `ubuntu` in `krumiru-runner-ubuntu`,
   instead of the `/etc/os-release` of the image.
   For a custom image named otherwise, set `RUNNER_DISTRO`.
