@@ -39,7 +39,7 @@ RUNNER_PAT=ghp_XXXX
   it warns when others can read or write them.
 - To change where files are looked for, set `ORCHESTRATOR_PATH` and `ORCHESTRATOR_ENVFILES` in the environment.
   The first holds colon-separated directories, the second space-separated names.
-  They cannot be set from the files.
+  They cannot be set from the files, nor through `ORCHESTRATOR_PATH_FILE` or `ORCHESTRATOR_ENVFILES_FILE`.
 - The [orchestrator] sets `RUNNER_PREFIX`, `RUNNER_VERBOSE`, `RUNNER_LOG` and `RUNNER_RUNTIME`
   from their `ORCHESTRATOR_` counterparts: set those instead.
   It also sets `RUNNER_POOL`, see [Pools](#pools).
