@@ -7,7 +7,7 @@
 # This module shares its variables with runner.sh, and only works when sourced
 # by it, once they are set: it reads the RUNNER_* settings, RUNNER_VM_ENVDIR,
 # RUNNER_ENTRYPOINT, RUNNER_IMAGE_RUN and RUNNER_ROOTDIR, and RUNNER_NAME for JIT
-# runners. vm_run also copies every RUNNER_* variable to the isolation
+# runners, see lib/jit.sh. vm_run also copies every RUNNER_* variable to the isolation
 # environment of the entrypoint, except the settings of the host.
 
 # Shell sanity. Stop on errors and undefined variables.
@@ -39,8 +39,8 @@ vm_run() {
     for _vr_var in $(env_names RUNNER_); do
       if ! glob_match "$_vr_var" \
           '*_CPUS' '*_DIR' '*_DISTRO' '*_DNS' '*_ENTRYPOINT' '*_ENVIRONMENT' '*_IMAGE' '*_IMAGE_RUN' \
-          '*_JIT_GROUP' '*_JIT_ID' '*_JIT_LABELS' '*_KEEP' '*_LOOP_ID' '*_MEMORY' '*_MOUNT' \
-          '*_PREFIX' '*_REFRESH' '*_REPEAT' '*_ROOTDIR' '*_RUNTIME' '*_TERMINATE' '*_VM_ENVDIR'; then
+          '*_KEEP' '*_LOOP_ID' '*_MEMORY' '*_MOUNT' '*_PREFIX' '*_REFRESH' '*_REPEAT' \
+          '*_ROOTDIR' '*_RUNTIME' '*_TERMINATE' '*_VM_ENVDIR'; then
         # A JIT runner gets its configuration, in RUNNER_TOKEN, never the PAT.
         if [ "$RUNNER_EPHEMERAL" = "jit" ] && [ "$_vr_var" = "RUNNER_PAT" ]; then
           continue

@@ -478,15 +478,8 @@ RUNNER_PREFIX=${RUNNER_PREFIX:-"${RUNNER_DISTRO}-krun"}
 RUNNER_NAME=${RUNNER_NAME:-"${RUNNER_PREFIX}-$RUNNER_ID"}
 
 RUNNER_WORKDIR=${RUNNER_WORKDIR:-"/_work/${RUNNER_NAME}"}
-if [ -n "${distro:-}" ]; then
-  RUNNER_LABELS=${RUNNER_LABELS:-"${RUNNER_DEFAULT_LABELS%,},${RUNNER_DISTRO}"}
-else
-  RUNNER_LABELS=${RUNNER_LABELS:-"${RUNNER_DEFAULT_LABELS%,}"}
-fi
-# Runners of a pool carry its name as a label, whichever the other labels.
-if [ -n "$RUNNER_POOL" ] && ! glob_match ",${RUNNER_LABELS}," "*,${RUNNER_POOL},*"; then
-  RUNNER_LABELS="${RUNNER_LABELS%,},${RUNNER_POOL}"
-fi
+# Label with the distribution only when /etc/os-release names it, never "unknown".
+RUNNER_LABELS=$(runner_labels "$RUNNER_LABELS" "$RUNNER_DEFAULT_LABELS" "${distro:+"$RUNNER_DISTRO"}" "$RUNNER_POOL")
 
 # Find the (versioned) directory containing the full installation of the runner
 # binary distribution (unpacked by the installer)

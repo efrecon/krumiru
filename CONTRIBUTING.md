@@ -37,7 +37,8 @@ This file is created by the microVM once the runner has been registered, but not
 It contains the result of the `token.sh` script, i.e. the runner registration token,
 or the marker `jit` for JIT runners, which `runner.sh` registered before starting the microVM.
 
-With `RUNNER_EPHEMERAL=jit`, the default, `runner.sh` calls the GitHub API through `lib/github.sh`.
+With `RUNNER_EPHEMERAL=jit`, the default, `runner.sh` registers runners through `lib/jit.sh`,
+which calls the GitHub API through `lib/github.sh`.
 It creates the JIT configuration of each runner before starting its microVM,
 and passes it in `RUNNER_TOKEN` and `-e jit`, in place of the PAT.
 Once the microVM is gone, it removes the runner from GitHub, which is a no-op after a job,
@@ -81,11 +82,12 @@ Run them with `tests/run.sh`, which runs all suites, or `tests/run.sh unit` (or 
 or `tests/run.sh tests/smoke/runner.sh` for a single file.
 
 - `tests/unit/` tests the helpers in `lib/`, and the scripts that run inside the microVMs:
-  `docker/runner/token.sh` and `lib/github.sh` against a fake `curl` in `tests/fixtures/curl`,
+  `docker/runner/token.sh`, `lib/github.sh` and `lib/jit.sh` against a fake `curl` in `tests/fixtures/curl`,
   and `docker/runner/entrypoint.sh` against a fake runner installation in `tests/fixtures/runner`,
   where `config.sh` and `Runner.Listener` record how they are called.
   The entrypoint runs as the current user, without a docker daemon.
-  These tests need `jq`, as `token.sh` and `lib/github.sh` do, and pass without running when it is not installed.
+  These tests need `jq`, as `token.sh`, `lib/github.sh` and `lib/jit.sh` do,
+  and pass without running when it is not installed.
   `tests/unit/docker.sh` tests the docker CLI wrapper of the images, `docker/base/docker.sh`,
   against a fake client in `tests/fixtures/docker`.
   `tests/unit/base.sh` tests the installer of the images, `docker/base/base.sh`:
@@ -131,7 +133,7 @@ i.e. `lib/`, `runner.sh`, `orchestrator.sh` and `install/install.sh`, on macOS,
 where `/bin/sh` is bash 3.2 and the tools are the BSD ones:
 
 ```sh
-sh tests/run.sh tests/unit/common.sh tests/unit/env.sh tests/unit/github.sh tests/unit/image.sh tests/unit/microvm.sh tests/unit/mount.sh tests/unit/pool.sh tests/unit/timer.sh tests/unit/vm.sh tests/unit/install.sh smoke
+sh tests/run.sh tests/unit/common.sh tests/unit/env.sh tests/unit/github.sh tests/unit/image.sh tests/unit/jit.sh tests/unit/microvm.sh tests/unit/mount.sh tests/unit/pool.sh tests/unit/timer.sh tests/unit/vm.sh tests/unit/install.sh smoke
 ```
 
 macOS runners are slow to start.

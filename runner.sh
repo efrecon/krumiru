@@ -32,7 +32,7 @@ abspath() {
 RUNNER_ROOTDIR=$( cd -P -- "$(dirname -- "$(command -v -- "$(abspath "$0")")")" && pwd -P )
 
 # shellcheck disable=SC1090 # modules are checked on their own
-for module in common env github microvm image mount timer vm; do
+for module in common env github jit microvm image mount timer vm; do
   . "$RUNNER_ROOTDIR/lib/$module.sh"
 done
 
@@ -241,38 +241,10 @@ if ! mode=$(ephemeral_mode "$RUNNER_EPHEMERAL"); then
 fi
 RUNNER_EPHEMERAL=$mode
 
-# JIT runners are registered from here: their name and labels cannot come from
-# the os-release of the image, as when the entrypoint registers them. Resolve
-# what does not change between runners once.
-if [ "$RUNNER_EPHEMERAL" = "jit" ]; then
-  check_command curl
-  check_command jq
-  if [ -n "${RUNNER_TOKEN:-}" ]; then
-    warn "RUNNER_TOKEN is replaced by the JIT configuration of each runner"
-  fi
-  if [ -z "$RUNNER_DISTRO" ]; then
-    # Up to the tag or digest, e.g. ubuntu from ghcr.io/o/krumiru-runner-ubuntu:v1
-    image=${RUNNER_IMAGE##*/}
-    image=${image%%[:@]*}
-    if glob_match "$image" 'krumiru-runner-?*'; then
-      RUNNER_DISTRO=${image#krumiru-runner-}
-    fi
-  fi
-  # Same defaults as the entrypoint, and the labels that config.sh would add.
-  RUNNER_JIT_LABELS=${RUNNER_LABELS:-"krun${RUNNER_DISTRO:+",$RUNNER_DISTRO"}"}
-  if [ -n "$RUNNER_POOL" ] && ! glob_match ",${RUNNER_JIT_LABELS}," "*,${RUNNER_POOL},*"; then
-    RUNNER_JIT_LABELS="${RUNNER_JIT_LABELS%,},${RUNNER_POOL}"
-  fi
-  case "$(uname -m)" in
-    x86_64 | amd64) RUNNER_JIT_LABELS="self-hosted,Linux,X64,${RUNNER_JIT_LABELS}";;
-    aarch64 | arm64) RUNNER_JIT_LABELS="self-hosted,Linux,ARM64,${RUNNER_JIT_LABELS}";;
-    *) RUNNER_JIT_LABELS="self-hosted,Linux,${RUNNER_JIT_LABELS}";;
-  esac
-  if ! RUNNER_JIT_GROUP=$(github_group_id); then
-    error "Cannot resolve runner group %s" "$RUNNER_GROUP"
-  fi
-  # Identifier at GitHub of the runner of the current microVM, see jit_delete.
-  RUNNER_JIT_ID=
+# JIT runners are registered from here: resolve what does not change between
+# runners once.
+if [ "$RUNNER_EPHEMERAL" = "jit" ] && ! jit_init; then
+  error "Cannot resolve runner group %s" "$RUNNER_GROUP"
 fi
 
 # Decide which runner.sh implementation (this is the "entrypoint" of the
@@ -298,19 +270,6 @@ if [ -n "$RUNNER_MOUNT" ]; then
 $(printf %s\\n "$RUNNER_MOUNT")
 EOF
 fi
-
-
-# Remove the JIT runner of the last microVM from GitHub, when it never got a job.
-# GitHub removes the others after their job: they are already gone.
-jit_delete() {
-  if [ -n "${RUNNER_JIT_ID:-}" ]; then
-    debug "Removing runner %s from GitHub, unless already gone" "$RUNNER_JIT_ID"
-    if ! github_runner_delete "$RUNNER_JIT_ID"; then
-      warn "Cannot remove runner %s from GitHub" "$RUNNER_JIT_ID"
-    fi
-    RUNNER_JIT_ID=
-  fi
-}
 
 
 cleanup() {
@@ -395,16 +354,9 @@ while true; do
   RUNNER_ID="${RUNNER_LOOP_ID}-$(random_string)"
 
   # Register the runner from here, and only pass its configuration to the
-  # microVM, in place of the PAT. Name and work directory as per the entrypoint.
-  if [ "$RUNNER_EPHEMERAL" = "jit" ]; then
-    RUNNER_NAME="${RUNNER_DISTRO:+"${RUNNER_DISTRO}-"}krun-${RUNNER_ID}"
-    verbose "Registering $RUNNER_SCOPE runner '$RUNNER_NAME' for $RUNNER_PRINCIPAL"
-    if ! jit=$(github_jitconfig "$RUNNER_NAME" "$RUNNER_JIT_LABELS" "$RUNNER_JIT_GROUP" "/_work/${RUNNER_NAME}/work"); then
-      error "Cannot create the JIT configuration of runner %s" "$RUNNER_NAME"
-    fi
-    RUNNER_JIT_ID=${jit%% *}
-    RUNNER_TOKEN=${jit#* }
-    jit=
+  # microVM, in place of the PAT.
+  if [ "$RUNNER_EPHEMERAL" = "jit" ] && ! jit_register "$RUNNER_ID"; then
+    error "Cannot create the JIT configuration of runner %s" "$RUNNER_NAME"
   fi
 
   # Terminate the runner in xx seconds, the loop then starts a new one. This

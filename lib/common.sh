@@ -77,6 +77,18 @@ is_true() {
   glob_match "$(to_lower "${1:-}")" '1' 'true' 'yes' 'y' 'on' 't'
 }
 
+# Print the comma-separated labels of a runner: $1 when set, otherwise the
+# defaults $2 and the distribution $3, if any. The pool $4, if any, is added
+# once, whichever the labels.
+runner_labels() {
+  _rl_labels=${1:-"${2%,}${3:+",$3"}"}
+  if [ -n "${4:-}" ] && ! glob_match ",${_rl_labels}," "*,${4},*"; then
+    _rl_labels="${_rl_labels%,},${4}"
+  fi
+  printf '%s\n' "$_rl_labels"
+  unset _rl_labels
+}
+
 # Normalise $1, the value of RUNNER_EPHEMERAL, and print it: jit for runners
 # registered from a JIT config, 1 for ephemeral runners registered with a token,
 # 0 for persistent runners. Fail on other values.
