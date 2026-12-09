@@ -1,6 +1,6 @@
 # msb
 
-[`msb`][microsandbox] is the CLI of microsandbox, which runs OCI images as microVMs.
+`msb` is the CLI of [microsandbox], which runs OCI images as microVMs.
 It is the preferred runtime.
 When no runtime is given, the scripts pick it first, before `podman+krun` and `krunvm`.
 It is also the only runtime that works on macOS, on Apple Silicon.
