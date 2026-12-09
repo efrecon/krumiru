@@ -34,7 +34,7 @@ They are evaluated before the rules of the profile, so they can widen or narrow 
 This example keeps the default profile, adds one registry on the LAN and blocks SSH everywhere:
 
 ```sh
-KRUMIRU_MSB_NET_RULE='allow@192.168.1.10:tcp:5000,deny@any:tcp:22'
+export KRUMIRU_MSB_NET_RULE='allow@192.168.1.10:tcp:5000,deny@any:tcp:22'
 ```
 
 Prefer IP or CIDR targets for hosts reached over TLS:
