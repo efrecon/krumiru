@@ -283,8 +283,9 @@ cleanup() {
 
   # If there is a VM, terminate and delete it.
   if [ -n "${RUNNER_ID:-}" ]; then
-    # Terminate the VM gracefully, giving it a chance to stop on its own.
-    vm_terminate "$RUNNER_ID"
+    # Terminate the VM gracefully, giving it a chance to stop on its own. Go
+    # on when this fails: the later steps still apply.
+    vm_terminate "$RUNNER_ID" || warn "Cannot terminate runner %s" "$RUNNER_ID"
 
     # The microVM runs in the background, see vm_run. Now that it has been
     # terminated, wait for that process to end, at most 30 seconds, so it
@@ -297,7 +298,7 @@ cleanup() {
     fi
 
     # Ensure the microVM has been deleted before continuing.
-    vm_delete "$RUNNER_ID"
+    vm_delete "$RUNNER_ID" || warn "Cannot remove the microVM of runner %s" "$RUNNER_ID"
   fi
   jit_delete
 

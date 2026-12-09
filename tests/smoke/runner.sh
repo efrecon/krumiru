@@ -244,6 +244,17 @@ test_jit_term_during_registration_deletes_runner() {
   assert_eq 0 "$(count_lines "$TEST_TMP/podman.runs")"
 }
 
+# A microVM that cannot be stopped does not keep its runner at GitHub.
+test_jit_term_stop_failure_deletes_runner() {
+  FAKE_PODMAN_STOP_STATUS=1; export FAKE_PODMAN_STOP_STATUS
+  FAKE_VM_MODE=long start_runner -r 1
+  wait_for 20 vm_running
+  kill -TERM "$RUNNER_SH_PID"
+  wait_for 40 runner_ended
+  assert_contains "$TEST_TMP/stderr" "Cannot terminate runner"
+  assert_contains "$TEST_TMP/curl.log" "--request DELETE"
+}
+
 test_no_isolation_passes_pool() {
   RUNNER_ENVIRONMENT='' RUNNER_POOL=big run_runner -r 1 || { cat "$TEST_TMP/stderr" >&2; fail "runner.sh failed"; }
   assert_contains "$(run_lines)" " -P big "
