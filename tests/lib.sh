@@ -145,3 +145,11 @@ count_lines() {
 use_fake_msb() {
   PATH="$TESTS_ROOTDIR/fixtures/msb:$PATH"
 }
+
+# assert_pats_used <pats>: the PATs that runner.sh sent to the fake GitHub API,
+# sorted and once each, are the lines of <pats>, and none reached the env files
+# of the microVMs.
+assert_pats_used() {
+  assert_eq "$1" "$(sed -n 's/^Authorization: Bearer //p' "$TEST_TMP/curl.stdin" | sort -u)" "PATs used at GitHub"
+  assert_eq 0 "$(grep -c . "$TEST_TMP/podman.envfile" || true)" "PAT must not reach the microVM"
+}

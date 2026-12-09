@@ -1,10 +1,11 @@
 #!/bin/sh
 
-# Fake curl, used by the unit tests to resolve image digests without a registry.
-# It lives in its own directory, so that it is only found when a test explicitly
-# adds it to the PATH. It records all calls in $TEST_TMP/curl.log, one line per
-# call. HEAD requests (-I) answer as a registry would for a manifest, other
-# requests as a token endpoint. FAKE_CURL_MODE selects the behaviour:
+# Fake curl, used by the tests to resolve image digests without a registry, and
+# to request tokens and JIT configurations without GitHub. It lives in its own
+# directory, so that it is only found when a test explicitly adds it to the
+# PATH. It records all calls in $TEST_TMP/curl.log, one line per call. HEAD
+# requests (-I) answer as a registry would for a manifest, other requests as a
+# token endpoint. FAKE_CURL_MODE selects the behaviour:
 #   ok    200 with a digest (default)
 #   auth  401 with a Bearer challenge, unless an Authorization header is given
 #   404   tag not found
@@ -16,6 +17,22 @@
 # HTTPS proxy to CONNECT, as curl outputs it.
 # When FAKE_CURL_FAIL_URL is set, requests to URLs containing it fail with an
 # HTTP error, as curl -f does, whatever the mode.
+# Requests to the GitHub API with --write-out, as from lib/github.sh, answer as
+# GitHub does, followed by the HTTP status on the last line:
+#   .../actions/runners/generate-jitconfig  201 with runner $FAKE_CURL_RUNNER_ID
+#                                           (default 42), and the JIT config
+#                                           ZmFrZWppdA==
+#   .../actions/runner-groups               200 with groups Default (1) and big (7)
+#   .../actions/runners/ID (DELETE)         204
+#   .../actions/runners?name=NAME           200 with runner 41 named NAME
+# FAKE_CURL_JIT_DELAY delays the answer to JIT configuration requests, in seconds.
+# FAKE_CURL_JIT_INCOMPLETE=1 leaves the JIT configuration out of its answer.
+# FAKE_CURL_JIT_CONFLICT=1 answers the first JIT configuration request with 409,
+# as when a runner of that name exists, counted in $TEST_TMP/curl.conflicts.
+# FAKE_CURL_API_STATUS replaces the status of all of them, with an error
+# message. FAKE_CURL_API_FAILS=N answers the first N of them with 503 instead,
+# counted in $TEST_TMP/curl.fails. Their stdin, i.e. the headers given with --header @-, is appended to
+# $TEST_TMP/curl.stdin, and their body (--data) to $TEST_TMP/curl.data.
 
 # Shell sanity. Stop on errors and undefined variables.
 set -eu
@@ -56,6 +73,62 @@ fi
 if [ "$mode" = "hang" ]; then
   printf 'curl: (28) Operation timed out\n' >&2
   exit 28
+fi
+
+# GitHub API, see lib/github.sh
+url=
+method=GET
+api=0
+prev=
+for arg; do
+  case "$prev" in
+    --request) method=$arg;;
+    --data) printf '%s\n' "$arg" >> "$FAKE_DIR/curl.data";;
+    --write-out) api=1;;
+  esac
+  case "$arg" in
+    https://*) url=$arg;;
+    @-) cat >> "$FAKE_DIR/curl.stdin";;
+  esac
+  prev=$arg
+done
+if [ "$api" = 1 ]; then
+  if [ -n "${FAKE_CURL_API_FAILS:-}" ]; then
+    fails=$(( $(cat "$FAKE_DIR/curl.fails" 2>/dev/null || printf 0) + 1 ))
+    printf '%s\n' "$fails" > "$FAKE_DIR/curl.fails"
+    if [ "$fails" -le "$FAKE_CURL_API_FAILS" ]; then
+      printf '{"message":"Fake unavailable"}\n503'
+      exit 0
+    fi
+  fi
+  if [ -n "${FAKE_CURL_API_STATUS:-}" ]; then
+    printf '{"message":"Fake error"}\n%s' "$FAKE_CURL_API_STATUS"
+    exit 0
+  fi
+  case "$method:$url" in
+    POST:*/actions/runners/generate-jitconfig)
+      sleep "${FAKE_CURL_JIT_DELAY:-0}"
+      if [ -n "${FAKE_CURL_JIT_CONFLICT:-}" ] && ! [ -f "$FAKE_DIR/curl.conflicts" ]; then
+        printf '1\n' > "$FAKE_DIR/curl.conflicts"
+        printf '{"message":"Already exists"}\n409'
+        exit 0
+      fi
+      if [ -n "${FAKE_CURL_JIT_INCOMPLETE:-}" ]; then
+        printf '{"runner":{"id":%s,"name":"fake"}}\n201' "${FAKE_CURL_RUNNER_ID:-42}"
+        exit 0
+      fi
+      printf '{"runner":{"id":%s,"name":"fake"},"encoded_jit_config":"ZmFrZWppdA=="}\n201' \
+        "${FAKE_CURL_RUNNER_ID:-42}";;
+    GET:*/actions/runner-groups*)
+      printf '{"total_count":2,"runner_groups":[{"id":1,"name":"Default"},{"id":7,"name":"big"}]}\n200';;
+    GET:*/actions/runners\?name=*)
+      printf '{"total_count":1,"runners":[{"id":41,"name":"%s"}]}\n200' "${url##*name=}";;
+    DELETE:*/actions/runners/*)
+      printf '\n204';;
+    *)
+      printf '{"message":"Not Found"}\n404';;
+  esac
+  exit 0
 fi
 
 # Token endpoint

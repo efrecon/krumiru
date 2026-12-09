@@ -32,7 +32,7 @@ abspath() {
 RUNNER_ROOTDIR=$( cd -P -- "$(dirname -- "$(command -v -- "$(abspath "$0")")")" && pwd -P )
 
 # shellcheck disable=SC1090 # modules are checked on their own
-for module in common env microvm image mount timer vm; do
+for module in common env github jit microvm image mount timer vm; do
   . "$RUNNER_ROOTDIR/lib/$module.sh"
 done
 
@@ -121,9 +121,17 @@ env_from_files "RUNNER_PAT RUNNER_TOKEN RUNNER_SECRET" RUNNER_
 # Location (at host) where to place environment files for each run.
 : "${RUNNER_ENVIRONMENT:=""}"
 
-# Should the runner be ephemeral, i.e. only run once. There is no CLI option for
-# this, since the much preferred behaviour is to run ephemeral runners.
-: "${RUNNER_EPHEMERAL:="1"}"
+# How runners are registered: jit for ephemeral runners from a just-in-time
+# configuration that this script requests, so the PAT never reaches the microVM.
+# 1 (or true) for ephemeral runners that request a registration token with the
+# PAT, from the microVM. 0 (or false) for persistent runners, as with 1. There
+# is no CLI option for this, since the much preferred behaviour is jit.
+: "${RUNNER_EPHEMERAL:="jit"}"
+
+# Distribution of the image, which names runners and labels them, as the
+# entrypoint does from the os-release of the image. Defaults to the name of the
+# image, e.g. ubuntu for krumiru-runner-ubuntu. jit only.
+: "${RUNNER_DISTRO:=""}"
 
 # Number of times to repeat the runner loop
 : "${RUNNER_REPEAT:="-1"}"
@@ -228,6 +236,20 @@ fi
 if glob_match "$RUNNER_POOL" '*[!abcdefghijklmnopqrstuvwxyz0123456789]*'; then
   error "Invalid pool name '%s', only lowercase letters and digits are allowed" "$RUNNER_POOL"
 fi
+# Same prefixes as the entrypoint, and lib/github.sh for JIT runners.
+if ! glob_match "$(to_lower "$RUNNER_SCOPE")" 'rep*' 'org*' 'ent*'; then
+  error "Invalid scope '%s', must be repo, org or enterprise" "$RUNNER_SCOPE"
+fi
+if ! mode=$(ephemeral_mode "$RUNNER_EPHEMERAL"); then
+  error "Invalid RUNNER_EPHEMERAL '%s', must be jit, true or false" "$RUNNER_EPHEMERAL"
+fi
+RUNNER_EPHEMERAL=$mode
+
+# JIT runners are registered from here: resolve what does not change between
+# runners once.
+if [ "$RUNNER_EPHEMERAL" = "jit" ] && ! jit_init; then
+  error "Cannot resolve runner group %s" "$RUNNER_GROUP"
+fi
 
 # Decide which runner.sh implementation (this is the "entrypoint" of the
 # microVM) to use: the one from the mount point, or the built-in one.
@@ -261,8 +283,9 @@ cleanup() {
 
   # If there is a VM, terminate and delete it.
   if [ -n "${RUNNER_ID:-}" ]; then
-    # Terminate the VM gracefully, giving it a chance to stop on its own.
-    vm_terminate "$RUNNER_ID"
+    # Terminate the VM gracefully, giving it a chance to stop on its own. Go
+    # on when this fails: the later steps still apply.
+    vm_terminate "$RUNNER_ID" || warn "Cannot terminate runner %s" "$RUNNER_ID"
 
     # The microVM runs in the background, see vm_run. Now that it has been
     # terminated, wait for that process to end, at most 30 seconds, so it
@@ -275,8 +298,9 @@ cleanup() {
     fi
 
     # Ensure the microVM has been deleted before continuing.
-    vm_delete "$RUNNER_ID"
+    vm_delete "$RUNNER_ID" || warn "Cannot remove the microVM of runner %s" "$RUNNER_ID"
   fi
+  jit_delete
 
   timer_cleanup
   microvm_cleanup
@@ -334,6 +358,25 @@ while true; do
 
   RUNNER_ID="${RUNNER_LOOP_ID}-$(random_string)"
 
+  # Register the runner from here, and only pass its configuration to the
+  # microVM, in place of the PAT. Defer signals until the registration is known,
+  # so cleanup removes a runner registered while stopping.
+  if [ "$RUNNER_EPHEMERAL" = "jit" ]; then
+    RUNNER_SIGNALLED=
+    trap 'RUNNER_SIGNALLED=130' INT
+    trap 'RUNNER_SIGNALLED=143' TERM
+    registered=1
+    jit_register "$RUNNER_ID" || registered=0
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    if [ -n "$RUNNER_SIGNALLED" ]; then
+      exit "$RUNNER_SIGNALLED"
+    fi
+    if [ "$registered" = 0 ]; then
+      error "Cannot create the JIT configuration of runner %s" "$RUNNER_NAME"
+    fi
+  fi
+
   # Terminate the runner in xx seconds, the loop then starts a new one. This
   # keeps runners waiting for jobs "warm" and actualised (as per the pull
   # above), and is used for demo purposes. Start the timer once the identifier
@@ -348,6 +391,7 @@ while true; do
   vm_run "${RUNNER_ID}"
   timer_cancel
   vm_delete "${RUNNER_ID}"
+  jit_delete
 
   # Remember the ID for the break file check below.
   last_id=$RUNNER_ID

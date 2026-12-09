@@ -6,8 +6,9 @@
 #
 # This module shares its variables with runner.sh, and only works when sourced
 # by it, once they are set: it reads the RUNNER_* settings, RUNNER_VM_ENVDIR,
-# RUNNER_ENTRYPOINT, RUNNER_IMAGE_RUN and RUNNER_ROOTDIR. vm_run also copies
-# every RUNNER_* variable to the isolation environment of the entrypoint.
+# RUNNER_ENTRYPOINT, RUNNER_IMAGE_RUN and RUNNER_ROOTDIR, and RUNNER_NAME for JIT
+# runners, see lib/jit.sh. vm_run also copies every RUNNER_* variable to the isolation
+# environment of the entrypoint, except the settings of the host.
 
 # Shell sanity. Stop on errors and undefined variables.
 set -eu
@@ -37,9 +38,13 @@ vm_run() {
     # settings of the host, which the entrypoint never reads or sets itself.
     for _vr_var in $(env_names RUNNER_); do
       if ! glob_match "$_vr_var" \
-          '*_CPUS' '*_DIR' '*_DNS' '*_ENTRYPOINT' '*_ENVIRONMENT' '*_IMAGE' '*_IMAGE_RUN' \
+          '*_CPUS' '*_DIR' '*_DISTRO' '*_DNS' '*_ENTRYPOINT' '*_ENVIRONMENT' '*_IMAGE' '*_IMAGE_RUN' \
           '*_KEEP' '*_LOOP_ID' '*_MEMORY' '*_MOUNT' '*_PREFIX' '*_REFRESH' '*_REPEAT' \
-          '*_ROOTDIR' '*_RUNTIME' '*_TERMINATE' '*_VM_ENVDIR'; then
+          '*_ROOTDIR' '*_RUNTIME' '*_SIGNALLED' '*_TERMINATE' '*_VM_ENVDIR'; then
+        # A JIT runner gets its configuration, in RUNNER_TOKEN, never the PAT.
+        if [ "$RUNNER_EPHEMERAL" = "jit" ] && [ "$_vr_var" = "RUNNER_PAT" ]; then
+          continue
+        fi
         env_assign "$_vr_var" >> "${RUNNER_ENVIRONMENT}/${_vr_id}.env"
       fi
     done
@@ -51,6 +56,7 @@ vm_run() {
     set -- -k "/${RUNNER_VM_ENVDIR}/${_vr_id}.tkn" "$@"
   else
     set -- \
+        -e "$RUNNER_EPHEMERAL" \
         -g "$RUNNER_GITHUB" \
         -G "$RUNNER_GROUP" \
         -i "$_vr_id" \
@@ -59,13 +65,14 @@ vm_run() {
         -p "$RUNNER_PRINCIPAL" \
         -s "$RUNNER_SCOPE" \
         -S "$RUNNER_SECRET" \
-        -T "$RUNNER_PAT" \
         -u "$RUNNER_USER"
+    if [ "$RUNNER_EPHEMERAL" = "jit" ]; then
+      set -- "$@" -n "$RUNNER_NAME" -t "$RUNNER_TOKEN"
+    else
+      set -- "$@" -T "$RUNNER_PAT"
+    fi
     if [ -n "$RUNNER_POOL" ]; then
       set -- -P "$RUNNER_POOL" "$@"
-    fi
-    if is_true "$RUNNER_EPHEMERAL"; then
-      set -- -e "$@"
     fi
     for _ in $(seq 1 "$RUNNER_VERBOSE"); do
       set -- -v "$@"

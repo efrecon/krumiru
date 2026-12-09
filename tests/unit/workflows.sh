@@ -175,7 +175,9 @@ krumiru-v1.2.0/README.md
 krumiru-v1.2.0/krumiru.svg
 krumiru-v1.2.0/lib/common.sh
 krumiru-v1.2.0/lib/env.sh
+krumiru-v1.2.0/lib/github.sh
 krumiru-v1.2.0/lib/image.sh
+krumiru-v1.2.0/lib/jit.sh
 krumiru-v1.2.0/lib/microvm.sh
 krumiru-v1.2.0/lib/mount.sh
 krumiru-v1.2.0/lib/pool.sh

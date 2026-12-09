@@ -8,6 +8,11 @@ set -eu
 # shellcheck disable=SC3040 # now part of POSIX, but not everywhere yet!
 if set -o | grep -q 'pipefail'; then set -o pipefail; fi
 
+# runner.sh requests the configuration of JIT runners from GitHub: answer with
+# the fake curl.
+PATH="$TESTS_ROOTDIR/fixtures/curl:$PATH"
+export PATH
+
 # Distinctive PAT, so we can check where it leaks (or not).
 PAT=ghp_smokesecret123
 
@@ -24,8 +29,11 @@ run_runner() {
     RUNNER_REFRESH="${RUNNER_REFRESH:-3600}" \
     RUNNER_KEEP="${RUNNER_KEEP:-2}" \
     RUNNER_ENVIRONMENT="${RUNNER_ENVIRONMENT:-}" \
+    RUNNER_EPHEMERAL="${RUNNER_EPHEMERAL:-jit}" \
     FAKE_VM_MODE="${FAKE_VM_MODE:-ok}" \
     FAKE_PODMAN_STOP_STATUS="${FAKE_PODMAN_STOP_STATUS:-0}" \
+    FAKE_CURL_API_STATUS="${FAKE_CURL_API_STATUS:-}" \
+    FAKE_CURL_API_FAILS="${FAKE_CURL_API_FAILS:-}" \
       "$REPO_ROOTDIR/runner.sh" -v "$@" \
         > "$TEST_TMP/stdout" 2> "$TEST_TMP/stderr"
 }
@@ -114,18 +122,150 @@ test_env_file_isolation() {
 }
 
 test_no_isolation_passes_flags() {
-  RUNNER_ENVIRONMENT='' run_runner -r 1 || { cat "$TEST_TMP/stderr" >&2; fail "runner.sh failed"; }
+  RUNNER_EPHEMERAL=1 RUNNER_ENVIRONMENT='' run_runner -r 1 || { cat "$TEST_TMP/stderr" >&2; fail "runner.sh failed"; }
   line=$(run_lines)
   assert_contains "$line" "-T $PAT"
   assert_contains "$line" "-p o/r"
-  assert_contains "$line" " -e "
+  assert_contains "$line" " -e 1 "
   assert_not_contains "$line" "/_environment"
   assert_not_contains "$line" " -P "
+  assert_no_file "$TEST_TMP/curl.log" "GitHub is only called by the microVM"
+}
+
+# JIT runners get their configuration, registered from runner.sh, never the PAT.
+test_no_isolation_passes_jit_config() {
+  RUNNER_ENVIRONMENT='' run_runner -r 1 || { cat "$TEST_TMP/stderr" >&2; fail "runner.sh failed"; }
+  line=$(run_lines)
+  assert_contains "$line" " -e jit "
+  assert_match "$line" ' -n ubuntu-krun-0-[a-zA-Z0-9]+ -t ZmFrZWppdA==$'
+  assert_not_contains "$line" "$PAT"
+}
+
+# Persistent runners are registered from the microVM, as with 1.
+test_persistent_runners() {
+  setup_envdir
+  RUNNER_EPHEMERAL=false run_runner -r 1 || { cat "$TEST_TMP/stderr" >&2; fail "runner.sh failed"; }
+  assert_match "$(cat "$TEST_TMP/podman.tokens")" '^krumiru-0-[a-zA-Z0-9]+ 0  $'
+  assert_no_file "$TEST_TMP/curl.log" "GitHub is only called by the microVM"
+}
+
+test_rejects_invalid_ephemeral_mode() {
+  if RUNNER_EPHEMERAL=sometimes run_runner -r 1; then fail "runner.sh should reject RUNNER_EPHEMERAL=sometimes"; fi
+  assert_contains "$TEST_TMP/stderr" "Invalid RUNNER_EPHEMERAL 'sometimes'"
+  assert_eq 0 "$(count_lines "$TEST_TMP/podman.runs")"
+}
+
+# Each runner gets a JIT configuration of its own, registered from runner.sh
+# with the PAT, and is removed from GitHub once its microVM is gone.
+test_jit_registers_and_deletes_runners() {
+  setup_envdir
+  run_runner -r 2 || { cat "$TEST_TMP/stderr" >&2; fail "runner.sh failed"; }
+  assert_eq 2 "$(grep -c '/repos/o/r/actions/runners/generate-jitconfig' "$TEST_TMP/curl.log")" "one config per runner"
+  assert_eq 2 "$(grep -c -- '--request DELETE .*/repos/o/r/actions/runners/42$' "$TEST_TMP/curl.log")" "runners removed"
+  assert_not_contains "$TEST_TMP/curl.log" "$PAT" "PAT must not be on the command line of curl"
+  assert_pats_used "$PAT"
+  # Name, labels, Default group and work directory, as the entrypoint would use.
+  assert_match "$(sed -n 1p "$TEST_TMP/curl.data")" \
+    '^\{"name":"ubuntu-krun-0-[a-zA-Z0-9]+","runner_group_id":1,"labels":\["self-hosted","Linux","(X64|ARM64)","krun","ubuntu"\],"work_folder":"/_work/ubuntu-krun-0-[a-zA-Z0-9]+/work"\}$'
+  while read -r name mode runner token; do
+    assert_eq "jit ZmFrZWppdA==" "$mode $token" "configuration in the env file of $name"
+    assert_match "$runner" '^ubuntu-krun-0-[a-zA-Z0-9]+$'
+  done < "$TEST_TMP/podman.tokens"
+  assert_eq 2 "$(count_lines "$TEST_TMP/podman.tokens")"
+}
+
+# Labels as given, the pool, and the distribution of the image.
+test_jit_labels() {
+  setup_envdir
+  RUNNER_POOL=big run_runner -r 1 -L a,b -i my/krumiru-runner-fedora:v1 || { cat "$TEST_TMP/stderr" >&2; fail "runner.sh failed"; }
+  assert_contains "$TEST_TMP/curl.data" '"labels":["self-hosted","Linux",'
+  assert_contains "$TEST_TMP/curl.data" ',"a","b","big"],'
+  assert_contains "$TEST_TMP/curl.data" '"name":"fedora-krun-0-'
+}
+
+test_jit_without_distro() {
+  setup_envdir
+  run_runner -r 1 -i my/runner:v1 || { cat "$TEST_TMP/stderr" >&2; fail "runner.sh failed"; }
+  assert_contains "$TEST_TMP/curl.data" ',"krun"],'
+  assert_contains "$TEST_TMP/curl.data" '"name":"krun-0-'
+}
+
+# Runner groups of organisations are looked up by name.
+test_jit_org_group() {
+  setup_envdir
+  run_runner -r 1 -s org -p myorg -G big || { cat "$TEST_TMP/stderr" >&2; fail "runner.sh failed"; }
+  assert_contains "$TEST_TMP/curl.log" "/orgs/myorg/actions/runner-groups"
+  assert_contains "$TEST_TMP/curl.data" '"runner_group_id":7,'
+  assert_contains "$TEST_TMP/curl.log" "/orgs/myorg/actions/runners/generate-jitconfig"
+}
+
+test_jit_unknown_group() {
+  setup_envdir
+  if run_runner -r 1 -s org -p myorg -G nope; then fail "runner.sh should fail on an unknown group"; fi
+  assert_contains "$TEST_TMP/stderr" "Cannot resolve runner group nope"
+  assert_eq 0 "$(count_lines "$TEST_TMP/podman.runs")"
+}
+
+test_jit_registration_failure_ends_loop() {
+  setup_envdir
+  if FAKE_CURL_API_STATUS=403 run_runner -r 1; then fail "runner.sh should fail without a JIT configuration"; fi
+  assert_contains "$TEST_TMP/stderr" "GitHub API answered 403: Fake error"
+  assert_eq 0 "$(count_lines "$TEST_TMP/podman.runs")"
+}
+
+# A transient failure of GitHub does not end the loop.
+test_jit_registration_retries() {
+  setup_envdir
+  FAKE_CURL_API_FAILS=1 run_runner -r 1 || { cat "$TEST_TMP/stderr" >&2; fail "runner.sh failed"; }
+  assert_contains "$TEST_TMP/stderr" "failed (503), retrying"
+  assert_eq 1 "$(count_lines "$TEST_TMP/podman.runs")"
+}
+
+# A runner stopped before it got a job, e.g. at the end of its lifetime or when
+# runner.sh is stopped, is removed from GitHub.
+test_jit_term_deletes_runner() {
+  setup_envdir
+  FAKE_VM_MODE=long start_runner -r 1
+  wait_for 20 vm_running
+  kill -TERM "$RUNNER_SH_PID"
+  wait_for 20 runner_ended
+  assert_contains "$TEST_TMP/curl.log" "--request DELETE"
+}
+
+# A runner registered while stopping is removed, and never started.
+test_jit_term_during_registration_deletes_runner() {
+  setup_envdir
+  FAKE_CURL_JIT_DELAY=2; export FAKE_CURL_JIT_DELAY
+  start_runner -r 1
+  wait_for 20 grep -qs generate-jitconfig "$TEST_TMP/curl.log"
+  kill -TERM "$RUNNER_SH_PID"
+  wait_for 20 runner_ended
+  assert_contains "$TEST_TMP/curl.log" "--request DELETE"
+  assert_eq 0 "$(count_lines "$TEST_TMP/podman.runs")"
+}
+
+# A microVM that cannot be stopped does not keep its runner at GitHub.
+test_jit_term_stop_failure_deletes_runner() {
+  FAKE_PODMAN_STOP_STATUS=1; export FAKE_PODMAN_STOP_STATUS
+  FAKE_VM_MODE=long start_runner -r 1
+  wait_for 20 vm_running
+  kill -TERM "$RUNNER_SH_PID"
+  wait_for 40 runner_ended
+  assert_contains "$TEST_TMP/stderr" "Cannot terminate runner"
+  assert_contains "$TEST_TMP/curl.log" "--request DELETE"
 }
 
 test_no_isolation_passes_pool() {
   RUNNER_ENVIRONMENT='' RUNNER_POOL=big run_runner -r 1 || { cat "$TEST_TMP/stderr" >&2; fail "runner.sh failed"; }
   assert_contains "$(run_lines)" " -P big "
+}
+
+# Before any request to GitHub, which would go to a path without a principal.
+test_rejects_invalid_scope() {
+  if run_runner -s user -r 1; then fail "runner.sh should reject an invalid scope"; fi
+  assert_contains "$TEST_TMP/stderr" "Invalid scope 'user'"
+  assert_no_file "$TEST_TMP/curl.log"
+  assert_eq 0 "$(count_lines "$TEST_TMP/podman.runs")"
 }
 
 test_rejects_invalid_pool() {
@@ -177,7 +317,7 @@ test_msb_failed_resolution_is_retried() {
   PATH="$TESTS_ROOTDIR/fixtures/msb:$TESTS_ROOTDIR/fixtures/curl:$PATH"
   FAKE_CURL_MODE=fail
   export FAKE_CURL_MODE
-  RUNNER_RUNTIME=msb run_runner -i ghcr.io/o/i:latest -r 2 || { cat "$TEST_TMP/stderr" >&2; fail "runner.sh failed"; }
+  RUNNER_EPHEMERAL=1 RUNNER_RUNTIME=msb run_runner -i ghcr.io/o/i:latest -r 2 || { cat "$TEST_TMP/stderr" >&2; fail "runner.sh failed"; }
   assert_contains "$TEST_TMP/msb.log" "pull ghcr.io/o/i:latest"
   assert_eq 2 "$(grep -c '^-sSI' "$TEST_TMP/curl.log")" "resolution retried before every runner"
 }
@@ -374,12 +514,12 @@ test_version_from_repository() {
 test_secrets_stay_away_from_podman() {
   mkdir -p "$TEST_TMP/env"
   RUNNER_ENVIRONMENT="$TEST_TMP/env" run_runner -r 1 || { cat "$TEST_TMP/stderr" >&2; fail "runner.sh failed"; }
-  assert_eq "$PAT" "$(cat "$TEST_TMP/podman.envfile")"
+  assert_pats_used "$PAT"
   assert_eq 0 "$(count_lines "$TEST_TMP/podman.environ")" "podman should not inherit secrets"
 }
 
 test_secrets_stay_away_from_podman_without_isolation() {
-  run_runner -r 1 || { cat "$TEST_TMP/stderr" >&2; fail "runner.sh failed"; }
+  RUNNER_EPHEMERAL=1 run_runner -r 1 || { cat "$TEST_TMP/stderr" >&2; fail "runner.sh failed"; }
   assert_contains "$(grep '^run ' "$TEST_TMP/podman.log")" "-T $PAT"
   assert_eq 0 "$(count_lines "$TEST_TMP/podman.environ")" "podman should not inherit secrets"
 }
@@ -397,6 +537,6 @@ test_pat_from_file_variable() {
       "$REPO_ROOTDIR/runner.sh" -v -r 1 \
         > "$TEST_TMP/stdout" 2> "$TEST_TMP/stderr" \
           || { cat "$TEST_TMP/stderr" >&2; fail "runner.sh failed"; }
-  assert_eq "$PAT" "$(cat "$TEST_TMP/podman.envfile")"
+  assert_pats_used "$PAT"
   assert_eq 0 "$(count_lines "$TEST_TMP/podman.environ")" "podman should not inherit secrets"
 }
