@@ -12,11 +12,13 @@ When upgrading, check the following.
   Pull the latest images, and rebuild custom images.
   To keep older images, set `RUNNER_EPHEMERAL=1` and keep isolation.
   Without isolation (`-I`), older entrypoints cannot parse the `-e 1` they receive.
-- **Names and labels**: the distribution comes from the image name, e.g. `ubuntu` in `krumiru-runner-ubuntu`.
+- **Names and labels**: with JIT registration, the distribution comes from the image name,
+  e.g. `ubuntu` in `krumiru-runner-ubuntu`.
   The `/etc/os-release` of the image is no longer read.
   For a custom image named otherwise, set `RUNNER_DISTRO`.
   Without it, runners are named `krun-<id>`.
   Besides the standard labels, they only carry `krun`.
+  With `RUNNER_EPHEMERAL=1` or `0`, the entrypoint still names and labels runners from `/etc/os-release`.
 - **Entrypoint**: its `-e` option takes a value, `jit`, `1` or `0`, instead of being a flag.
   With `-e jit`, `-t` is the JIT configuration.
 - **Permissions**: the PAT also removes runners and looks up runner groups.
