@@ -8,6 +8,11 @@ set -eu
 # shellcheck disable=SC3040 # now part of POSIX, but not everywhere yet!
 if set -o | grep -q 'pipefail'; then set -o pipefail; fi
 
+# runner.sh requests the configuration of JIT runners from GitHub: answer with
+# the fake curl.
+PATH="$TESTS_ROOTDIR/fixtures/curl:$PATH"
+export PATH
+
 # Run orchestrator.sh, capturing output in $TEST_TMP/stdout and stderr. TMPDIR
 # is redirected so we can check that the isolation directory is cleaned up. Env
 # files are only read from $TEST_TMP/etc, unless ORCHESTRATOR_PATH is set.
@@ -177,7 +182,7 @@ test_env_files_path_is_not_globbed() {
 
 test_secrets_from_environment_stay_away_from_podman() {
   run_orchestrator -n 1 -- -r 1 || { cat "$TEST_TMP/stderr" >&2; fail "orchestrator.sh failed"; }
-  assert_eq "ghp_smokesecret123" "$(cat "$TEST_TMP/podman.envfile")"
+  assert_pats_used "ghp_smokesecret123"
   assert_eq 0 "$(count_lines "$TEST_TMP/podman.environ")" "podman should not inherit secrets"
 }
 
@@ -194,7 +199,7 @@ test_secrets_from_env_files_stay_away_from_podman() {
       "$REPO_ROOTDIR/orchestrator.sh" -v -n 1 -- -r 1 \
         > "$TEST_TMP/stdout" 2> "$TEST_TMP/stderr" \
           || { cat "$TEST_TMP/stderr" >&2; fail "orchestrator.sh failed"; }
-  assert_eq "ghp_fromfile" "$(cat "$TEST_TMP/podman.envfile")"
+  assert_pats_used "ghp_fromfile"
   assert_eq 0 "$(count_lines "$TEST_TMP/podman.environ")" "podman should not inherit secrets"
 }
 
@@ -203,7 +208,7 @@ test_secrets_from_environment_win_over_env_files() {
   printf 'RUNNER_PAT=ghp_fromfile\n' > "$TEST_TMP/etc/krumiru.env"
   chmod 600 "$TEST_TMP/etc/krumiru.env"
   run_orchestrator -n 1 -- -r 1 || { cat "$TEST_TMP/stderr" >&2; fail "orchestrator.sh failed"; }
-  assert_eq "ghp_smokesecret123" "$(cat "$TEST_TMP/podman.envfile")"
+  assert_pats_used "ghp_smokesecret123"
   assert_eq 0 "$(count_lines "$TEST_TMP/podman.environ")" "podman should not inherit secrets"
 }
 
@@ -221,7 +226,7 @@ test_secrets_from_file_variables_stay_away_from_podman() {
       "$REPO_ROOTDIR/orchestrator.sh" -v -n 1 -- -r 1 \
         > "$TEST_TMP/stdout" 2> "$TEST_TMP/stderr" \
           || { cat "$TEST_TMP/stderr" >&2; fail "orchestrator.sh failed"; }
-  assert_eq "ghp_fromsecret" "$(cat "$TEST_TMP/podman.envfile")"
+  assert_pats_used "ghp_fromsecret"
   assert_eq 0 "$(count_lines "$TEST_TMP/podman.environ")" "podman should not inherit secrets"
 }
 
@@ -237,7 +242,7 @@ test_secrets_from_file_variables_in_env_files() {
       "$REPO_ROOTDIR/orchestrator.sh" -v -n 1 -- -r 1 \
         > "$TEST_TMP/stdout" 2> "$TEST_TMP/stderr" \
           || { cat "$TEST_TMP/stderr" >&2; fail "orchestrator.sh failed"; }
-  assert_eq "ghp_fromsecret" "$(cat "$TEST_TMP/podman.envfile")"
+  assert_pats_used "ghp_fromsecret"
   assert_eq 0 "$(count_lines "$TEST_TMP/podman.environ")" "podman should not inherit secrets"
   assert_not_contains "$TEST_TMP/stderr" "can be read by other users"
 }
@@ -386,8 +391,8 @@ test_pool_secrets_stay_away_from_podman() {
       "$REPO_ROOTDIR/orchestrator.sh" -v -P a -P b -- -r 1 \
         > "$TEST_TMP/stdout" 2> "$TEST_TMP/stderr" \
           || { cat "$TEST_TMP/stderr" >&2; fail "orchestrator.sh failed"; }
-  assert_eq "ghp_fromfile
-ghp_frompool" "$(cat "$TEST_TMP/podman.envfile")"
+  assert_pats_used "ghp_fromfile
+ghp_frompool"
   assert_eq 0 "$(count_lines "$TEST_TMP/podman.environ")" "podman should not inherit secrets"
   assert_not_contains "$TEST_TMP/stderr" "can be read by other users"
 }

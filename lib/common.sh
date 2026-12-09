@@ -77,6 +77,21 @@ is_true() {
   glob_match "$(to_lower "${1:-}")" '1' 'true' 'yes' 'y' 'on' 't'
 }
 
+# Normalise $1, the value of RUNNER_EPHEMERAL, and print it: jit for runners
+# registered from a JIT config, 1 for ephemeral runners registered with a token,
+# 0 for persistent runners. Fail on other values.
+ephemeral_mode() {
+  if [ "$(to_lower "${1:-}")" = "jit" ]; then
+    printf 'jit\n'
+  elif is_true "${1:-}"; then
+    printf '1\n'
+  elif glob_match "$(to_lower "${1:-}")" '0' 'false' 'no' 'n' 'off' 'f'; then
+    printf '0\n'
+  else
+    return 1
+  fi
+}
+
 # Print a random string of alphanumerical characters, of the length passed as
 # an argument, 7 by default, without a trailing newline. Read random bytes by
 # chunks, rather than tr reading /dev/urandom until killed by SIGPIPE: when

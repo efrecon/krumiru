@@ -82,7 +82,7 @@ entrypoint_ended() { ! kill -0 "$EP_PID" 2>/dev/null; }
 runner_started() { grep -q '^started' "$TEST_TMP/listener.log" 2>/dev/null; }
 
 test_entrypoint_registers_and_unregisters() {
-  run_entrypoint -e -p o/r -T ghp_secret -i id1 || { cat "$TEST_TMP/stderr" >&2; fail "entrypoint failed"; }
+  run_entrypoint -e 1 -p o/r -T ghp_secret -i id1 || { cat "$TEST_TMP/stderr" >&2; fail "entrypoint failed"; }
   assert_eq "--url https://github.com/o/r --token faketoken --name testos-krun-id1 --work $TEST_TMP/work/work --labels krun,testos --runnergroup Default --unattended --replace --ephemeral --disableupdate
 remove --token faketoken" "$(cat "$TEST_TMP/config.log")"
   assert_eq "started run --startuptype service" "$(cat "$TEST_TMP/listener.log")"
@@ -90,6 +90,59 @@ remove --token faketoken" "$(cat "$TEST_TMP/config.log")"
   assert_contains "$(sed -n 1p "$TEST_TMP/curl.log")" "/repos/o/r/actions/runners/registration-token"
   assert_contains "$(sed -n 2p "$TEST_TMP/curl.log")" "/repos/o/r/actions/runners/remove-token"
   assert_not_contains "$TEST_TMP/stderr" "ghp_secret" "PAT must not be logged"
+}
+
+# A JIT runner was registered by runner.sh: run it from its configuration, with
+# neither config.sh nor GitHub.
+test_entrypoint_runs_jit_runner() {
+  mkdir -p "$TEST_TMP/env"
+  run_entrypoint -e jit -t ZmFrZWppdA== -p o/r -i id1 -k "$TEST_TMP/env/id1.tkn" \
+    || { cat "$TEST_TMP/stderr" >&2; fail "entrypoint failed"; }
+  assert_eq "started run --jitconfig ZmFrZWppdA==" "$(cat "$TEST_TMP/listener.log")"
+  assert_no_file "$TEST_TMP/config.log" "neither registered nor removed"
+  assert_no_file "$TEST_TMP/curl.log"
+  [ -d "$TEST_TMP/work/work" ] || fail "work directory should be created"
+  assert_not_contains "$TEST_TMP/stderr" "ZmFrZWppdA==" "configuration must not be logged"
+}
+
+test_entrypoint_jit_from_env_file() {
+  mkdir -p "$TEST_TMP/env"
+  cat > "$TEST_TMP/env/id1.env" <<EOF
+RUNNER_PRINCIPAL='o/r'
+RUNNER_EPHEMERAL='jit'
+RUNNER_TOKEN='ZmFrZWppdA=='
+RUNNER_PAT='ghp_x'
+EOF
+  run_entrypoint -E "$TEST_TMP/env/id1.env" || { cat "$TEST_TMP/stderr" >&2; fail "entrypoint failed"; }
+  assert_eq "started run --jitconfig ZmFrZWppdA==" "$(cat "$TEST_TMP/listener.log")"
+  assert_contains "$TEST_TMP/stderr" "JIT runners need no PAT"
+  assert_no_file "$TEST_TMP/curl.log"
+}
+
+test_entrypoint_jit_requires_config() {
+  if run_entrypoint -e jit -p o/r -T ghp_x -i id1; then fail "entrypoint should require a JIT configuration"; fi
+  assert_contains "$TEST_TMP/stderr" "JIT runners need their configuration"
+  assert_no_file "$TEST_TMP/listener.log"
+}
+
+test_entrypoint_rejects_invalid_mode() {
+  if run_entrypoint -e sometimes -p o/r -t mytoken -i id1; then fail "entrypoint should reject -e sometimes"; fi
+  assert_contains "$TEST_TMP/stderr" "Invalid ephemeral mode 'sometimes'"
+}
+
+# The token file of a JIT runner is a marker for the loop, never its
+# configuration. Termination requests work as for other runners.
+test_entrypoint_jit_trm_stops_runner_and_breaks_loop() {
+  mkdir -p "$TEST_TMP/env"
+  FAKE_RUNNER_MODE='wait' start_entrypoint -e jit -t ZmFrZWppdA== -p o/r -i id2 -k "$TEST_TMP/env/id2.tkn" -S s3cret
+  wait_for 20 runner_started
+  assert_eq "jit" "$(cat "$TEST_TMP/env/id2.tkn")" "marker in the token file"
+  printf 's3cret\n' > "$TEST_TMP/env/id2.trm"
+  wait_for 20 entrypoint_ended
+  assert_contains "$TEST_TMP/listener.log" "got TERM"
+  assert_no_file "$TEST_TMP/config.log" "removed by runner.sh, not config.sh"
+  assert_eq "s3cret" "$(cat "$TEST_TMP/env/id2.brk")"
+  assert_no_file "$TEST_TMP/env/id2.tkn" "token file removed"
 }
 
 test_entrypoint_org_and_enterprise_urls() {

@@ -14,6 +14,8 @@
 #   podman.envfile  RUNNER_PAT as read from each .env file
 #   podman.pools    name of the container and RUNNER_POOL, as read from each
 #                   .env file
+#   podman.tokens   name of the container, RUNNER_EPHEMERAL, RUNNER_NAME and
+#                   RUNNER_TOKEN, as read from each .env file
 #
 # Behaviour of "podman run" is controlled by $FAKE_VM_MODE:
 #   ok      (default) read and remove the .env file, write the .tkn file
@@ -146,6 +148,9 @@ case "$cmd" in
         ( . "$envfile" && printf '%s\n' "${RUNNER_PAT:-}" ) >> "$FAKE_DIR/podman.envfile"
         # shellcheck disable=SC1090 # Written by runner.sh
         ( . "$envfile" && printf '%s %s\n' "$name" "${RUNNER_POOL:-}" ) >> "$FAKE_DIR/podman.pools"
+        # shellcheck disable=SC1090 # Written by runner.sh
+        ( . "$envfile" && printf '%s %s %s %s\n' "$name" "${RUNNER_EPHEMERAL:-}" "${RUNNER_NAME:-}" "${RUNNER_TOKEN:-}" ) \
+          >> "$FAKE_DIR/podman.tokens"
         rm -f "$envfile"
       fi
       if [ -n "$tkn" ]; then

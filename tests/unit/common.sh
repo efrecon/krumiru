@@ -24,6 +24,21 @@ test_is_true_rejects_falsy() {
   done
 }
 
+test_ephemeral_mode() {
+  for v in jit JIT Jit; do
+    assert_eq jit "$(ephemeral_mode "$v")" "'$v' is jit"
+  done
+  for v in 1 true YES on; do
+    assert_eq 1 "$(ephemeral_mode "$v")" "'$v' is ephemeral"
+  done
+  for v in 0 false NO off; do
+    assert_eq 0 "$(ephemeral_mode "$v")" "'$v' is persistent"
+  done
+  for v in "" sometimes 2; do
+    if ephemeral_mode "$v" >/dev/null; then fail "'$v' should be rejected"; fi
+  done
+}
+
 test_glob_match() {
   glob_match "runner.sh" '*.sh' || fail "*.sh should match"
   glob_match "runner.sh" '*.txt' '*.sh' || fail "the second pattern should match"

@@ -51,9 +51,9 @@ test_vm_run_passes_options_without_environment() {
   RUNNER_VERBOSE=2
   vm_run r1
   assert_contains "$TEST_TMP/args" "-n krumiru-r1 -e /opt/krumiru/bin/entrypoint.sh"
-  assert_contains "$TEST_TMP/args" "-- ghcr.io/o/i@sha256:d1 -v -v -e -P large -g github.com"
+  assert_contains "$TEST_TMP/args" "-- ghcr.io/o/i@sha256:d1 -v -v -P large -e 1 -g github.com"
   assert_contains "$TEST_TMP/args" "-i r1"
-  assert_contains "$TEST_TMP/args" "-S s3cr3t -T pat"
+  assert_contains "$TEST_TMP/args" "-S s3cr3t -u runner -T pat"
   assert_not_contains "$TEST_TMP/args" "_environment"
 }
 
@@ -68,6 +68,30 @@ test_vm_run_writes_environment() {
   assert_contains "$TEST_TMP/env.copy" "RUNNER_SECRET="
   for excluded in CPUS DIR DNS ENTRYPOINT ENVIRONMENT IMAGE IMAGE_RUN KEEP LOOP_ID MEMORY MOUNT PREFIX \
       REFRESH REPEAT ROOTDIR RUNTIME TERMINATE VM_ENVDIR; do
+    assert_not_contains "$TEST_TMP/env.copy" "RUNNER_$excluded=" "RUNNER_$excluded excluded"
+  done
+}
+
+# JIT runners get their configuration, in place of the PAT.
+test_vm_run_passes_jit_config_without_environment() {
+  setup_runner
+  RUNNER_EPHEMERAL=jit RUNNER_NAME=ubuntu-krun-r1 RUNNER_TOKEN=Y29uZmln
+  vm_run r1
+  assert_contains "$TEST_TMP/args" " -e jit "
+  assert_contains "$TEST_TMP/args" " -n ubuntu-krun-r1 -t Y29uZmln"
+  assert_not_contains "$TEST_TMP/args" "-T "
+}
+
+test_vm_run_writes_jit_config_to_environment() {
+  setup_runner
+  use_environment
+  RUNNER_EPHEMERAL=jit RUNNER_NAME=ubuntu-krun-r1 RUNNER_TOKEN=Y29uZmln
+  RUNNER_DISTRO=ubuntu RUNNER_JIT_ID=42 RUNNER_JIT_GROUP=1 RUNNER_JIT_LABELS=krun
+  vm_run r1
+  assert_contains "$TEST_TMP/env.copy" "RUNNER_EPHEMERAL='jit'"
+  assert_contains "$TEST_TMP/env.copy" "RUNNER_TOKEN='Y29uZmln'"
+  assert_contains "$TEST_TMP/env.copy" "RUNNER_NAME='ubuntu-krun-r1'"
+  for excluded in PAT DISTRO JIT_ID JIT_GROUP JIT_LABELS; do
     assert_not_contains "$TEST_TMP/env.copy" "RUNNER_$excluded=" "RUNNER_$excluded excluded"
   done
 }

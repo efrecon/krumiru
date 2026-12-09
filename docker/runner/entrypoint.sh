@@ -54,11 +54,14 @@ else
   : "${RUNNER_DOCKER:="0"}"
 fi
 
-# Direct runner token, or PAT to acquire runner token with
+# Registration token, or the encoded JIT configuration when RUNNER_EPHEMERAL is
+# jit. Or the PAT to acquire a registration token with, when not jit.
 : "${RUNNER_TOKEN:=""}"
 : "${RUNNER_PAT:=""}"
 
-# Should the runner be ephemeral
+# How the runner is registered: jit to run from the JIT configuration in
+# RUNNER_TOKEN, without registering it. 1 (or true) to register an ephemeral
+# runner, 0 (or false) for a persistent runner.
 : "${RUNNER_EPHEMERAL:="0"}"
 
 # Root installation of the runner
@@ -92,10 +95,10 @@ RUNNER_CONTAINERS_CONF="${RUNNER_CONTAINERS_CONFDIR%/}/containers.conf"
 KRUMIRU_DESCR="Configure and run the installed GitHub runner, or the command after --, as the relevant user"
 
 
-while getopts ":eE:g:G:i:k:l:L:n:p:P:s:S:t:T:u:Uvh" opt; do
+while getopts ":e:E:g:G:i:k:l:L:n:p:P:s:S:t:T:u:Uvh" opt; do
   case "$opt" in
-    e) # Ephemeral runner
-      RUNNER_EPHEMERAL=1;;
+    e) # How to register the runner: jit (from the JIT configuration in -t), 1 (ephemeral) or 0
+      RUNNER_EPHEMERAL="$OPTARG";;
     E) # Environment file to read configuration from, will be removed after reading
       RUNNER_ENVFILE="$OPTARG";;
     g) # GitHub host, e.g. github.com or github.example.com
@@ -120,7 +123,7 @@ while getopts ":eE:g:G:i:k:l:L:n:p:P:s:S:t:T:u:Uvh" opt; do
       RUNNER_SCOPE="$OPTARG";;
     S) # Secret used to verify loop end (break and termination) requests
       RUNNER_SECRET="$OPTARG";;
-    t) # Runner token
+    t) # Runner registration token, or JIT configuration with -e jit
       RUNNER_TOKEN="$OPTARG";;
     T) # Authorization token at the GitHub API to acquire runner token with
       RUNNER_PAT="$OPTARG";;
@@ -151,7 +154,7 @@ KRUMIRU_BIN="${KRUMIRU_BIN%.sh}-$RUNNER_ID"
 # minimal verification of the installation through checking that there is a
 # config.sh script executable within the copy.
 runner_install() {
-  if is_true "$RUNNER_EPHEMERAL"; then
+  if [ "$RUNNER_EPHEMERAL" != 0 ]; then
     debug "Ephemeral runner: no copy made, running from $RUNNER_INSTDIR"
     RUNNER_BINROOT="$RUNNER_INSTDIR"
   else
@@ -170,6 +173,21 @@ runner_install() {
 # Configure the runner and register it at GitHub. This will use the runner
 # installation copy from runner_install.
 runner_configure() {
+  # A JIT runner was registered by runner.sh: it only needs its work directory.
+  # The token file is only a marker then, never the configuration.
+  if [ "$RUNNER_EPHEMERAL" = "jit" ]; then
+    verbose "Using JIT configuration of $RUNNER_SCOPE runner '$RUNNER_NAME'"
+    if ! [ -d "${RUNNER_WORKDIR%/}/work" ]; then
+      mkdir -p "${RUNNER_WORKDIR%/}/work"
+      verbose "Created work directory ${RUNNER_WORKDIR%/}/work"
+    fi
+    if [ -n "${RUNNER_TOKENFILE:-}" ]; then
+      verbose "Marking runner as started in $RUNNER_TOKENFILE"
+      printf 'jit\n' > "$RUNNER_TOKENFILE"
+    fi
+    return 0
+  fi
+
   verbose "Registering $RUNNER_SCOPE runner '$RUNNER_NAME' for $RUNNER_URL"
   if [ -n "${RUNNER_PAT:-}" ]; then
     if [ -n "${RUNNER_TOKEN:-}" ]; then
@@ -207,7 +225,7 @@ runner_configure() {
     --runnergroup "$RUNNER_GROUP" \
     --unattended \
     --replace
-  if is_true "$RUNNER_EPHEMERAL"; then
+  if [ "$RUNNER_EPHEMERAL" = 1 ]; then
     set -- "$@" --ephemeral
   fi
   if ! is_true "$RUNNER_UPDATE"; then
@@ -236,11 +254,14 @@ runner_unregister() {
   else
     verbose "Caught regular exit signal, unregistering runner"
   fi
+  # GitHub removes JIT runners after their job, and runner.sh the others.
   # Registration tokens expire after one hour: prefer a fresh remove token, when
   # a PAT is available. Otherwise, fall back to the registration token, read
   # (back) from the token file, when it exists.
   _remove_token=
-  if [ -n "${RUNNER_PAT:-}" ]; then
+  if [ "$RUNNER_EPHEMERAL" = "jit" ]; then
+    debug "JIT runner, not removing it from GitHub"
+  elif [ -n "${RUNNER_PAT:-}" ]; then
     verbose "Requesting runner remove token with PAT"
     if ! _remove_token=$( TOKEN_VERBOSE=$RUNNER_VERBOSE \
                           "$RUNNER_ROOTDIR/token.sh" \
@@ -254,17 +275,19 @@ runner_unregister() {
       _remove_token=
     fi
   fi
-  if [ -z "$_remove_token" ]; then
-    if [ -n "${RUNNER_TOKENFILE:-}" ] && [ -f "$RUNNER_TOKENFILE" ]; then
-      verbose "Reading runner token from $RUNNER_TOKENFILE"
-      RUNNER_TOKEN=$(cat "$RUNNER_TOKENFILE")
+  if [ "$RUNNER_EPHEMERAL" != "jit" ]; then
+    if [ -z "$_remove_token" ]; then
+      if [ -n "${RUNNER_TOKENFILE:-}" ] && [ -f "$RUNNER_TOKENFILE" ]; then
+        verbose "Reading runner token from $RUNNER_TOKENFILE"
+        RUNNER_TOKEN=$(cat "$RUNNER_TOKENFILE")
+      fi
+      _remove_token=${RUNNER_TOKEN:-}
     fi
-    _remove_token=${RUNNER_TOKEN:-}
-  fi
 
-  # Remove the runner from GitHub
-  verbose "Removing runner at GitHub"
-  runner_control config.sh remove --token "$_remove_token"
+    # Remove the runner from GitHub
+    verbose "Removing runner at GitHub"
+    runner_control config.sh remove --token "$_remove_token"
+  fi
 
   # Remove the runner token file, this is so callers can detect removal and act
   # accordingly -- if necessary.
@@ -426,8 +449,22 @@ if [ -n "$RUNNER_ENVFILE" ]; then
   fi
 fi
 
-# Check requirements.
-check_command "$RUNNER_ROOTDIR/token.sh"
+# Check requirements. A JIT runner needs its configuration only.
+if ! mode=$(ephemeral_mode "$RUNNER_EPHEMERAL"); then
+  error "Invalid ephemeral mode '%s', must be jit, true or false" "$RUNNER_EPHEMERAL"
+fi
+RUNNER_EPHEMERAL=$mode
+if [ "$RUNNER_EPHEMERAL" = "jit" ]; then
+  if [ -z "$RUNNER_TOKEN" ]; then
+    error "JIT runners need their configuration in the runner token"
+  fi
+  if [ -n "$RUNNER_PAT" ]; then
+    warn "JIT runners need no PAT, ignoring it"
+    RUNNER_PAT=
+  fi
+else
+  check_command "$RUNNER_ROOTDIR/token.sh"
+fi
 if [ -z "$RUNNER_PRINCIPAL" ]; then
   error "Principal must be set to name of repo, org or enterprise"
 fi
@@ -492,7 +529,11 @@ runner_configure
 
 if [ "$#" = 0 ]; then
   warn "No command to run, will take defaults"
-  set -- "${RUNNER_BINROOT%/}/bin/Runner.Listener" run --startuptype service
+  if [ "$RUNNER_EPHEMERAL" = "jit" ]; then
+    set -- "${RUNNER_BINROOT%/}/bin/Runner.Listener" run --jitconfig "$RUNNER_TOKEN"
+  else
+    set -- "${RUNNER_BINROOT%/}/bin/Runner.Listener" run --startuptype service
+  fi
 fi
 
 # Stop the runner, if started, then unregister it and ask the loop to stop. On
@@ -518,7 +559,12 @@ if is_true "$RUNNER_DOCKER"; then
 fi
 
 # Start the runner.
-verbose "Starting runner as user '$RUNNER_USER' (current user=$(id -un)): $*"
+# The arguments of a JIT runner hold its configuration: keep them out of logs.
+if [ "$RUNNER_EPHEMERAL" = "jit" ]; then
+  verbose "Starting JIT runner as user '$RUNNER_USER' (current user=$(id -un)): $1"
+else
+  verbose "Starting runner as user '$RUNNER_USER' (current user=$(id -un)): $*"
+fi
 RUNNER_PID=
 case "$RUNNER_USER" in
   root)

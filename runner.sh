@@ -32,7 +32,7 @@ abspath() {
 RUNNER_ROOTDIR=$( cd -P -- "$(dirname -- "$(command -v -- "$(abspath "$0")")")" && pwd -P )
 
 # shellcheck disable=SC1090 # modules are checked on their own
-for module in common env microvm image mount timer vm; do
+for module in common env github microvm image mount timer vm; do
   . "$RUNNER_ROOTDIR/lib/$module.sh"
 done
 
@@ -121,9 +121,17 @@ env_from_files "RUNNER_PAT RUNNER_TOKEN RUNNER_SECRET" RUNNER_
 # Location (at host) where to place environment files for each run.
 : "${RUNNER_ENVIRONMENT:=""}"
 
-# Should the runner be ephemeral, i.e. only run once. There is no CLI option for
-# this, since the much preferred behaviour is to run ephemeral runners.
-: "${RUNNER_EPHEMERAL:="1"}"
+# How runners are registered: jit for ephemeral runners from a just-in-time
+# configuration that this script requests, so the PAT never reaches the microVM.
+# 1 (or true) for ephemeral runners that request a registration token with the
+# PAT, from the microVM. 0 (or false) for persistent runners, as with 1. There
+# is no CLI option for this, since the much preferred behaviour is jit.
+: "${RUNNER_EPHEMERAL:="jit"}"
+
+# Distribution of the image, which names runners and labels them, as the
+# entrypoint does from the os-release of the image. Defaults to the name of the
+# image, e.g. ubuntu for krumiru-runner-ubuntu. jit only.
+: "${RUNNER_DISTRO:=""}"
 
 # Number of times to repeat the runner loop
 : "${RUNNER_REPEAT:="-1"}"
@@ -228,6 +236,44 @@ fi
 if glob_match "$RUNNER_POOL" '*[!abcdefghijklmnopqrstuvwxyz0123456789]*'; then
   error "Invalid pool name '%s', only lowercase letters and digits are allowed" "$RUNNER_POOL"
 fi
+if ! mode=$(ephemeral_mode "$RUNNER_EPHEMERAL"); then
+  error "Invalid RUNNER_EPHEMERAL '%s', must be jit, true or false" "$RUNNER_EPHEMERAL"
+fi
+RUNNER_EPHEMERAL=$mode
+
+# JIT runners are registered from here: their name and labels cannot come from
+# the os-release of the image, as when the entrypoint registers them. Resolve
+# what does not change between runners once.
+if [ "$RUNNER_EPHEMERAL" = "jit" ]; then
+  check_command curl
+  check_command jq
+  if [ -n "${RUNNER_TOKEN:-}" ]; then
+    warn "RUNNER_TOKEN is replaced by the JIT configuration of each runner"
+  fi
+  if [ -z "$RUNNER_DISTRO" ]; then
+    # Up to the tag or digest, e.g. ubuntu from ghcr.io/o/krumiru-runner-ubuntu:v1
+    image=${RUNNER_IMAGE##*/}
+    image=${image%%[:@]*}
+    if glob_match "$image" 'krumiru-runner-?*'; then
+      RUNNER_DISTRO=${image#krumiru-runner-}
+    fi
+  fi
+  # Same defaults as the entrypoint, and the labels that config.sh would add.
+  RUNNER_JIT_LABELS=${RUNNER_LABELS:-"krun${RUNNER_DISTRO:+",$RUNNER_DISTRO"}"}
+  if [ -n "$RUNNER_POOL" ] && ! glob_match ",${RUNNER_JIT_LABELS}," "*,${RUNNER_POOL},*"; then
+    RUNNER_JIT_LABELS="${RUNNER_JIT_LABELS%,},${RUNNER_POOL}"
+  fi
+  case "$(uname -m)" in
+    x86_64 | amd64) RUNNER_JIT_LABELS="self-hosted,Linux,X64,${RUNNER_JIT_LABELS}";;
+    aarch64 | arm64) RUNNER_JIT_LABELS="self-hosted,Linux,ARM64,${RUNNER_JIT_LABELS}";;
+    *) RUNNER_JIT_LABELS="self-hosted,Linux,${RUNNER_JIT_LABELS}";;
+  esac
+  if ! RUNNER_JIT_GROUP=$(github_group_id); then
+    error "Cannot resolve runner group %s" "$RUNNER_GROUP"
+  fi
+  # Identifier at GitHub of the runner of the current microVM, see jit_delete.
+  RUNNER_JIT_ID=
+fi
 
 # Decide which runner.sh implementation (this is the "entrypoint" of the
 # microVM) to use: the one from the mount point, or the built-in one.
@@ -254,6 +300,19 @@ EOF
 fi
 
 
+# Remove the JIT runner of the last microVM from GitHub, when it never got a job.
+# GitHub removes the others after their job: they are already gone.
+jit_delete() {
+  if [ -n "${RUNNER_JIT_ID:-}" ]; then
+    debug "Removing runner %s from GitHub, unless already gone" "$RUNNER_JIT_ID"
+    if ! github_runner_delete "$RUNNER_JIT_ID"; then
+      warn "Cannot remove runner %s from GitHub" "$RUNNER_JIT_ID"
+    fi
+    RUNNER_JIT_ID=
+  fi
+}
+
+
 cleanup() {
   # Reset the EXIT trap to avoid recursive calls during cleanup
   trap '' EXIT
@@ -277,6 +336,7 @@ cleanup() {
     # Ensure the microVM has been deleted before continuing.
     vm_delete "$RUNNER_ID"
   fi
+  jit_delete
 
   timer_cleanup
   microvm_cleanup
@@ -334,6 +394,19 @@ while true; do
 
   RUNNER_ID="${RUNNER_LOOP_ID}-$(random_string)"
 
+  # Register the runner from here, and only pass its configuration to the
+  # microVM, in place of the PAT. Name and work directory as per the entrypoint.
+  if [ "$RUNNER_EPHEMERAL" = "jit" ]; then
+    RUNNER_NAME="${RUNNER_DISTRO:+"${RUNNER_DISTRO}-"}krun-${RUNNER_ID}"
+    verbose "Registering $RUNNER_SCOPE runner '$RUNNER_NAME' for $RUNNER_PRINCIPAL"
+    if ! jit=$(github_jitconfig "$RUNNER_NAME" "$RUNNER_JIT_LABELS" "$RUNNER_JIT_GROUP" "/_work/${RUNNER_NAME}/work"); then
+      error "Cannot create the JIT configuration of runner %s" "$RUNNER_NAME"
+    fi
+    RUNNER_JIT_ID=${jit%% *}
+    RUNNER_TOKEN=${jit#* }
+    jit=
+  fi
+
   # Terminate the runner in xx seconds, the loop then starts a new one. This
   # keeps runners waiting for jobs "warm" and actualised (as per the pull
   # above), and is used for demo purposes. Start the timer once the identifier
@@ -348,6 +421,7 @@ while true; do
   vm_run "${RUNNER_ID}"
   timer_cancel
   vm_delete "${RUNNER_ID}"
+  jit_delete
 
   # Remember the ID for the break file check below.
   last_id=$RUNNER_ID
