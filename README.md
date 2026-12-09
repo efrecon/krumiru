@@ -78,7 +78,8 @@ Both can also be kept in `krumiru.env` files, see [Configuration][config].
 - Close to containers: microVMs boot quickly.
 - No special network configuration.
 - Ephemeral runners: each starts from a pristine, empty state.
-- The access token never reaches the microVMs: runners are registered [just in time](docs/TOKEN.md) from the host.
+- By default, the access token never reaches the microVMs.
+  Runners are registered [just in time](docs/TOKEN.md) from the host.
 - Runs on amd64 and arm64, and probably on macOS with [msb].
 - Standard, medium-sized OS installations: node, python, PowerShell, dev tools, etc.
 - Runs on top of any OCI image: the base OS is separate from the runner installation.
