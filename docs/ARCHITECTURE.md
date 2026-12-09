@@ -44,7 +44,7 @@ They are tagged with:
   `runner.sh` uses `ghcr.io/efrecon/krumiru-runner-ubuntu:latest` by default.
   Each runner pulls its image again before it starts.
   Runners on `latest` thus move to new runner versions on their own.
-  With `msb`, this happens at most `RUNNER_REFRESH` seconds after the image is published.
+  With `msb`, the tag is checked again before a runner starts, once `RUNNER_REFRESH` seconds have passed.
 - The version of the runner, e.g. `v2.338.2`: the latest build with that runner version.
 - The version of the runner and the short commit of this project, e.g. `v2.338.2-1a2b3c4`:
   the latest build of that commit with that runner version.
