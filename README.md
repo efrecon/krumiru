@@ -17,9 +17,15 @@ MicroVMs boot fast, close to the experience of containers.
 They boot from the multi-platform OCI images of this project: [ubuntu] (default) or [fedora].
 The microVMs run under [msb], [krunvm], or [krun][crun] and [podman].
 
-<a href="https://madebyhuman.iamjarl.com"><img src="https://madebyhuman.iamjarl.com/badges/co-created-white.svg" alt="Co-created with AI" height="40"></a>
+<p align="right">
+  <a href="https://madebyhuman.iamjarl.com"><img src="https://madebyhuman.iamjarl.com/badges/co-created-white.svg" alt="Co-created with AI" height="40"></a>
+</p>
+
+<div align="center">
 
 ![Demo][demo]
+
+</div>
 
   [self]: https://docs.github.com/en/actions/hosting-your-own-runners/managing-self-hosted-runners/about-self-hosted-runners
   [runners]: https://docs.github.com/en/actions/using-github-hosted-runners/about-github-hosted-runners/about-github-hosted-runners
