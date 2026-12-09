@@ -1,7 +1,7 @@
 # GitHub Token
 
 The [runner] script needs a [PAT][pat] to register the runners at the principal.
-The token stays on the host.
+With the default `RUNNER_EPHEMERAL=jit`, the token stays on the host.
 Before starting each microVM, the [runner] script creates the configuration of a [just-in-time][jit] runner.
 Only that configuration reaches the microVM.
 It is good for that one runner only, and GitHub removes the runner after its job.
